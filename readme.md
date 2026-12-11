@@ -12,14 +12,14 @@
 
 [完整遥操演示（MP4，约 11 秒）](docs/media/teleop-demo.mp4)
 
-**首次使用**按下文依次构建、辨认两个串口、标定主动臂，再用模拟从动臂核对操作。已完成标定的同一套设备，日常可直接跳到 [启动真机遥操](#启动真机遥操)。主动控制器结构图纸将放在 [Mechanical_Structure/](Mechanical_Structure/)，目前待补充。
+**首次使用**按下文依次构建、辨认两个串口、标定主动臂，再用模拟从动臂核对操作。已完成标定的同一套设备，日常可直接跳到 [启动真机遥操](#启动真机遥操)。主动控制器的 SOLIDWORKS 总装和打印文件见 [Mechanical_Structure/](Mechanical_Structure/)。
 
 ## 项目结构
 
 | 目录 | 内容 |
 | --- | --- |
 | [docs/media/](docs/media/) | 主动臂实物照片、实机演示视频和首页动图。 |
-| [Mechanical_Structure/](Mechanical_Structure/) | 自制主动控制器的结构图纸与装配资料预留目录。 |
+| [Mechanical_Structure/](Mechanical_Structure/) | 七轴主动控制器的 SOLIDWORKS 总装、零件和 3D 打印文件。 |
 | [Controller_Arm/](Controller_Arm/) | 飞特串口采集器、端点和参考姿态标定、七轴映射、夹爪按键、MuJoCo 主动臂预览及 ROS 跟随桥接。 |
 | [drivers/](drivers/) | ROS 2 从动臂驱动、消息与服务。管理电机使能、实测反馈、模式切换、串口和模拟后端。 |
 | [Terminal_Control/](Terminal_Control/) | 七轴跟随规划、位置和速度下发、重力补偿、末端运动学与可视化。 |
