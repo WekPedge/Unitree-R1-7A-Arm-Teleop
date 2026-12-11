@@ -8,9 +8,9 @@
 
 | 自制七轴主动臂 | R1-7A 桌面取放 |
 | :---: | :---: |
-| [<img src="docs/media/leader-arm.png" alt="装配完成的七轴主动臂，底座上装有舵机总线转接板" width="480">](docs/media/leader-arm.png) | [<img src="docs/media/teleop-preview.webp" alt="操作者拨动主动臂，R1-7A 的夹爪随之移向桌上的纸盒" width="200">](docs/media/teleop-demo.mp4) |
+| [<img src="docs/media/leader-arm.png" alt="装配完成的七轴主动臂，底座上装有舵机总线转接板" width="480">](docs/media/leader-arm.png) | [<img src="docs/media/teleop-preview.webp" alt="R1-7A 的夹爪从桌上夹起白色圆环，向右移动后放下" width="480">](docs/media/teleop-demo.mp4) |
 
-[完整遥操演示（MP4，1 分 09 秒）](docs/media/teleop-demo.mp4)
+[完整遥操演示（MP4，约 11 秒）](docs/media/teleop-demo.mp4)
 
 **首次使用**按下文依次构建、辨认两个串口、标定主动臂，再用模拟从动臂核对操作。已完成标定的同一套设备，日常可直接跳到 [启动真机遥操](#启动真机遥操)。主动控制器结构图纸将放在 [Mechanical_Structure/](Mechanical_Structure/)，目前待补充。
 
