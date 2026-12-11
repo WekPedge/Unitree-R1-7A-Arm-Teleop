@@ -1,0 +1,35 @@
+# Local experiments, recordings and operating notes
+/test/
+/for_ai.md
+/临时参考/
+rosbags/
+rosbag2_*/
+*.mcap
+*.mcap.zstd
+*.db3
+*.db3-*
+*.db3.zstd
+*.bag
+*.bag.active
+
+# Outputs of CMake, colcon, the SDK and the simulators
+build/
+install/
+log/
+.run/
+.acceptance/
+.cache/
+.deps/
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+/SDK/r1-7a_sdk/bin/
+/algo/bin/
+/console/*/bin/
+
+# Per-controller encoder measurements and desktop reference poses
+/Controller_Arm/config/calibration.json
+/Controller_Arm/config/calibration.partial.json
+/Controller_Arm/config/calibration_runs/
+/Controller_Arm/config/viewer.json

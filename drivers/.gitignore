@@ -1,0 +1,7 @@
+/build/
+/install/
+/log/
+/.run/
+/.acceptance/
+/rosbags/
+__pycache__/

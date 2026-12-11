@@ -1,0 +1,7 @@
+# Measured right-arm endpoints (test/joint_limits), inset 5 degrees on each side.
+# Joint order J1..J7, radians. Only the follower uses these bounds.
+/**:
+  ros__parameters:
+    leader_lower_rad: [-2.632706145, 0.076711987, -3.40349281, -3.075596596, -2.192935523, -0.692415247, -1.482145702]
+    leader_upper_rad: [2.632706145, 3.064888013, 0.26149281, -0.065903404, 2.192935523, 0.692415247, 1.482145702]
+    leader_feedback_margin_rad: 0.05235987755982989

@@ -1,0 +1,8 @@
+{
+  "reverse_joints": ["J1", "J3", "J6"],
+  "follow": {
+    "gains": [1.0, 1.0, 1.0, 1.012, 1.0, 1.0, 1.0],
+    "j2_trim_deg": {"near": 7.76, "far": 6.28},
+    "min_finger_z_mm": -46.0
+  }
+}

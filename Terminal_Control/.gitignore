@@ -1,0 +1,7 @@
+/.deps/
+/.venv/
+/.run/
+/build/
+/install/
+/log/
+__pycache__/

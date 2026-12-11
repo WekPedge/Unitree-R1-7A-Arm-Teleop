@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R1-7a 控制台</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --line:#252a35; --text:#e8ecf3; --dim:#8b93a5;
+    --accent:#3d8bfd; --ok:#2fbf71; --warn:#e0a03a; --bad:#e5484d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:12px 18px;
+         border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+  h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.3px}
+  .pill{padding:3px 10px;border-radius:999px;font-size:12px;border:1px solid var(--line);
+        color:var(--dim)}
+  .pill.on{color:#0b1a10;background:var(--ok);border-color:var(--ok)}
+  .pill.sim{color:#0b1220;background:var(--warn);border-color:var(--warn)}
+  .grow{flex:1}
+  button{background:#222836;color:var(--text);border:1px solid var(--line);
+         border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer}
+  button:hover{border-color:#3a4356}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  main{display:grid;grid-template-columns:1fr 340px;gap:16px;padding:16px;max-width:1280px;
+       margin:0 auto}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .card h2{font-size:13px;margin:0 0 10px;color:var(--dim);font-weight:500;
+           text-transform:uppercase;letter-spacing:.08em}
+  .joint{display:grid;grid-template-columns:42px 1fr 72px 30px 30px;gap:10px;align-items:center;
+         padding:6px 0}
+  .joint b{font-weight:600;font-size:13px}
+  .joint input[type=range]{width:100%;accent-color:var(--accent)}
+  .joint .val{font-variant-numeric:tabular-nums;text-align:right;color:var(--dim)}
+  /* 已断开时的角度是冻结的旧读数：加深色 + 斜体，一眼看出不是实时值 */
+  .joint .val.stale{color:#6b7280;font-style:italic}
+  .joint .val.stale::after{content:"·";margin-left:2px;color:var(--warn)}
+  .mini{width:26px;height:26px;padding:0;line-height:1;border-radius:6px}
+  .kv{display:flex;justify-content:space-between;padding:4px 0;font-size:13px}
+  .kv span:last-child{font-variant-numeric:tabular-nums;color:var(--dim)}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .btns .wide{grid-column:1/-1}
+  /* 急停：不再视口悬浮，改为落在右栏底部（即关节列表的右侧、与之底边齐平）。
+     原理是右栏作为栅格项被拉到与左栏等高，`.estop-wrap` 用 margin-top:auto 顶到底，
+     不写死像素，左栏长高它就跟着下移。整栏右对齐，和关节列表右下角同一竖直位置。 */
+  .estop-wrap{margin-top:auto;display:flex;justify-content:flex-end;padding-top:4px;
+              position:sticky;bottom:16px}
+  #estop{width:118px;height:118px;border-radius:50%;flex:0 0 auto;
+         background:var(--bad);border:4px solid #7d1417;color:#fff;font-size:17px;
+         font-weight:700;letter-spacing:1px;box-shadow:0 8px 24px rgba(229,72,77,.35);
+         cursor:pointer}
+  #estop:hover{background:#f2565b;border-color:#8f1a1d}
+  #estop:active{transform:scale(.97)}
+  .log{height:150px;overflow:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;
+       color:var(--dim);white-space:pre-wrap}
+  .note{font-size:12px;color:var(--warn);margin-top:8px;line-height:1.5}
+  .banner{grid-column:1/-1;background:#1d1a12;border:1px solid #4a3c1a;color:#e8c877;
+          padding:9px 12px;border-radius:10px;font-size:12.5px}
+  input[type=range]{height:22px}
+  .fault{color:var(--bad)}
+  /* 3D 视图 */
+  .col{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .card h2 .hint{float:right;text-transform:none;letter-spacing:0;font-size:11.5px;
+                 color:#5b6478;font-weight:400}
+  .view3d{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--line);
+          background:#0a0c10;aspect-ratio:16/10;min-height:230px}
+  .view3d canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+  .view3d canvas:active{cursor:grabbing}
+  .v3hud{position:absolute;left:10px;top:9px;font-size:11.5px;color:var(--dim);
+         pointer-events:none;line-height:1.75;text-shadow:0 1px 3px #000}
+  .v3hud b{color:var(--text);font-variant-numeric:tabular-nums;margin-left:7px;font-weight:600}
+  .v3msg{position:absolute;right:10px;bottom:8px;font-size:11.5px;color:var(--warn);
+         pointer-events:none;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<header>
+  <h1>R1-7a 控制台</h1>
+  <span id="pill" class="pill">未连接</span>
+  <span class="pill" id="meta">v1.0.0</span>
+  <span class="grow"></span>
+  <button id="btn-sim">连接模拟臂</button>
+  <button id="btn-real" class="primary">连接真机</button>
+  <button id="btn-disc">断开</button>
+</header>
+
+<main>
+  <div class="banner" id="banner">
+    默认速度 20°/s，单次点动 1.5°。急停会立即断使能 —— <b>失去使能后手臂会因自重下沉</b>，
+    这是这类协作臂的物理特性，不是抱闸。请先把手放在不会碰到东西的位置。
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2>机械臂 3D<span class="hint">拖拽旋转 · 滚轮缩放 · 双击复位</span></h2>
+      <div class="view3d">
+        <canvas id="c3"></canvas>
+        <div class="v3hud">
+          <div>末端 X / Y / Z<b id="v3-tip">—</b></div>
+          <div>相机<b id="v3-cam">—</b></div>
+        </div>
+        <div class="v3msg" id="v3-msg">加载模型…</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>关节（度）</h2>
+      <div id="joints"></div>
+      <div class="btns">
+        <button class="wide" id="btn-hold">保持当前位置 1 s</button>
+      </div>
+    <div class="note">滑块松手即为目标，机械臂按梯形速度曲线走过去（加速度上限
+      6 rad/s²，起停不砸），能走多远就走多远（只受软限位约束）；想中途停住
+      请按急停。默认 20 °/s（示教够用、也看得清）；要更快在「速度…」里改，
+      填 0 就是官方全速（J1–J4 172°/s、J5–J7 229°/s），第一次放开请先清空
+      周围半米。</div>
+    </section>
+  </div>
+
+  <aside style="display:flex;flex-direction:column;gap:16px">
+    <section class="card">
+      <h2>状态</h2>
+      <div class="kv"><span>状态机</span><span id="s-state">—</span></div>
+      <div class="kv"><span>使能关节 (FOC)</span><span id="s-foc">—</span></div>
+      <div class="kv"><span>回帧</span><span id="s-fb">—</span></div>
+      <div class="kv"><span>kp</span><span id="s-kp">—</span></div>
+      <div class="kv"><span>伺服环</span><span id="s-servo">—</span></div>
+      <div class="kv"><span>速度上限</span><span id="s-speed">—</span></div>
+      <div class="kv"><span>最大跟随误差</span><span id="s-err">—</span></div>
+      <div class="kv"><span>故障</span><span id="s-fault">—</span></div>
+      <div class="btns">
+        <button id="btn-enable">使能</button>
+        <button id="btn-speed">速度…</button>
+        <button class="wide" id="btn-reset">清故障（5 轮 × 20 ms）</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>日志</h2>
+      <div class="log" id="log">就绪。<br>先点「连接模拟臂」熟悉界面，再连真机。</div>
+    </section>
+
+    <!-- 急停：右栏最底部、右对齐 —— 视觉上落在关节列表右侧的底部拐角处。
+         Esc 快捷键仍然有效，滚出视野时也有兜底。 -->
+    <div class="estop-wrap">
+      <button id="estop" title="停止下发并断使能（快捷键 Esc）">急停</button>
+    </div>
+  </aside>
+</main>
+
+<!-- 3D 渲染器：仓库里的 tools/web/three.min.js（MIT），由本服务在 /three.min.js
+     直接返回。放在内联脚本之前，loadModel3d() 才拿得到 window.THREE。 -->
+<script src="/three.min.js"></script>
+<script>
+const JOINTS = ["J1","J2","J3","J4","J5","J6","J7"];
+let limits = [[-180,180],[-180,180],[-180,180],[-180,180],[-180,180],[-180,180],[-180,180]];
+let state = {connected:false};
+let dragging = new Set();
+
+function log(msg){
+  const el = document.getElementById("log");
+  const t = new Date().toLocaleTimeString();
+  el.textContent = `[${t}] ${msg}\n` + el.textContent;
+}
+function fmt(v, n=2){ return (v>=0?"+":"") + v.toFixed(n); }
+
+function buildJoints(){
+  const box = document.getElementById("joints");
+  box.innerHTML = "";
+  JOINTS.forEach((name,i)=>{
+    const row = document.createElement("div");
+    row.className = "joint";
+    row.innerHTML = `<b>${name}</b>
+      <input type="range" id="sl${i}" step="0.1">
+      <span class="val" id="v${i}">0.0</span>
+      <button class="mini" data-j="${i}" data-d="-1">−</button>
+      <button class="mini" data-j="${i}" data-d="1">+</button>`;
+    box.appendChild(row);
+  });
+  box.querySelectorAll("button.mini").forEach(btn=>{
+    btn.onclick = ()=>{
+      const j = +btn.dataset.j, d = +btn.dataset.d * 1.5;
+      post("/api/jog", {joint:j, delta:d}).then(()=>log(`J${j+1} 点动 ${d>0?"+":""}${d}°`));
+    };
+  });
+  JOINTS.forEach((_,i)=>{
+    const sl = document.getElementById("sl"+i);
+    sl.addEventListener("pointerdown", ()=>dragging.add(i));
+    sl.addEventListener("pointerup", ()=>dragging.delete(i));
+    sl.addEventListener("input", ()=>{
+      document.getElementById("v"+i).textContent = (+sl.value).toFixed(1);
+    });
+    sl.addEventListener("change", ()=>{
+      // 只发这一个关节的绝对目标。早先是把七个角一起发，其余六个取上一次
+      // 轮询的实测值 —— 那个值最多旧 400 ms，正在动的关节会被拽回去一点点。
+      post("/api/target", {joint:i, value:+sl.value}).then(r=>{
+        if(!r.ok) log("拒绝：" + r.error);
+      });
+    });
+  });
+}
+
+async function post(path, body){
+  try{
+    const res = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                                   body: JSON.stringify(body||{})});
+    const data = await res.json();
+    if(!data.ok) log("失败：" + data.error);
+    return data;
+  }catch(e){ log("网络错误：" + e); return {ok:false,error:String(e)}; }
+}
+
+function speedText(s){
+  if(s.speed_dps > 0) return s.speed_dps.toFixed(1) + "°/s";
+  const caps = s.speed_caps_dps || [];
+  return caps.length
+    ? `官方 ${Math.min(...caps).toFixed(0)}–${Math.max(...caps).toFixed(0)}°/s`
+    : "官方";
+}
+
+// 冻结角度的标记：断开之后读不到编码器，显示的是旧值，必须让人一眼看出来。
+function markStale(on){
+  JOINTS.forEach((_,i)=>{
+    const lb = document.getElementById("v"+i);
+    if(lb) lb.classList.toggle("stale", !!on);
+  });
+}
+
+function fmtAge(a){
+  a = Math.max(0, a || 0);
+  return a < 60 ? Math.round(a) + " s" : Math.round(a/60) + " min";
+}
+
+function paint(s){
+  state = s;
+  syncArm(s);
+  const pill = document.getElementById("pill");
+  if(!s.connected){
+    if(s.mirror && s.q_deg && s.q_deg.length === 7){
+      // 只读镜像：角度是实打实的真机读数，只是本页没有下发通道。数字照实
+      // 显示，滑块不跟（限位还没拿到，硬套一个范围会让滑块跳到边界）。
+      markStale(false);
+      pill.textContent = s.enabled ? "真机只读" : "真机只读 · 未使能";
+      pill.className = "pill";
+      document.getElementById("s-state").textContent = s.state || "—";
+      document.getElementById("s-servo").textContent = s.enabled ? "已使能" : "未使能";
+      ["s-foc","s-fb","s-kp","s-err","s-fault"].forEach(id=>{
+        document.getElementById(id).textContent = "—";
+      });
+      s.q_deg.forEach((v,i)=>{
+        const lb = document.getElementById("v"+i);
+        if(lb) lb.textContent = v.toFixed(1);
+      });
+    }else if(s.frozen && s.q_deg && s.q_deg.length === 7){
+      // 已断开：角度是断开前最后一帧实测值，冻结不动。不标成"实时"，
+      // 也不悄悄换成 home —— 臂还在原地，只是我们读不到了。
+      markStale(true);
+      pill.textContent = "已断开"; pill.className = "pill";
+      document.getElementById("s-state").textContent =
+        "已断开 · 最后读数 " + fmtAge(s.age_s) + " 前";
+      document.getElementById("s-servo").textContent = "未使能";
+      ["s-foc","s-fb","s-kp","s-err","s-fault"].forEach(id=>{
+        document.getElementById(id).textContent = "—";
+      });
+      document.getElementById("s-speed").textContent = speedText(s);
+      s.q_deg.forEach((v,i)=>{
+        const lb = document.getElementById("v"+i);
+        if(lb) lb.textContent = v.toFixed(1);
+      });
+    }else{
+      markStale(false);
+      pill.textContent = "未连接"; pill.className = "pill";
+      ["s-state","s-foc","s-fb","s-kp","s-servo","s-err","s-fault"].forEach(id=>{
+        document.getElementById(id).textContent = "—";
+      });
+    }
+    return;
+  }
+  markStale(false);
+  pill.textContent = s.sim ? "模拟臂" : "真机";
+  pill.className = "pill " + (s.sim ? "sim" : "on");
+  document.getElementById("s-state").textContent = s.state;
+  document.getElementById("s-foc").textContent = `${s.foc}/7`;
+  document.getElementById("s-fb").textContent = `${s.feedback}/7`;
+  document.getElementById("s-kp").textContent = s.kp.toFixed(1);
+  document.getElementById("s-servo").textContent = s.servo.running ? "运行中" : "已停止";
+  document.getElementById("s-err").textContent = s.servo.error_max_deg.toFixed(2) + "°";
+  const sp = document.getElementById("s-speed");
+  if (sp) sp.textContent = speedText(s);
+  const fault = document.getElementById("s-fault");
+  fault.textContent = s.fault || "无";
+  fault.className = s.fault ? "fault" : "";
+
+  if(s.limits_deg){
+    limits = s.limits_deg;
+    JOINTS.forEach((_,i)=>{
+      const sl = document.getElementById("sl"+i);
+      sl.min = limits[0][i].toFixed(1);
+      sl.max = limits[1][i].toFixed(1);
+      if(!dragging.has(i) && s.q_deg){
+        sl.value = s.q_deg[i];
+        document.getElementById("v"+i).textContent = s.q_deg[i].toFixed(1);
+      }
+    });
+  }
+}
+
+async function poll(){
+  try{
+    const res = await fetch("/api/state", {cache:"no-store"});
+    paint(await res.json());
+  }catch(e){
+    // 以前这里是空的 catch，于是"页面不动"完全没有线索可查。控制台的读数
+    // 停更和"臂真的不动"是两回事，必须让人一眼看出是哪一种。
+    v3msg("状态读取失败：" + (e && e.message ? e.message : e));
+  }
+}
+
+document.getElementById("btn-sim").onclick = ()=>
+  post("/api/connect", {sim:true}).then(r=>{ if(r.ok) log("已连接模拟臂（不会动真机）"); });
+document.getElementById("btn-real").onclick = ()=>
+  post("/api/connect", {sim:false, port:"auto"}).then(r=>{
+    if(r.ok) log("已连接真机：" + (r.state.port||"auto") + "，先小幅点动确认方向");
+  });
+document.getElementById("btn-disc").onclick = ()=>
+  post("/api/disconnect").then(()=>log("已断开，使能已释放"));
+document.getElementById("btn-hold").onclick = ()=>
+  post("/api/hold", {seconds:1}).then(()=>log("保持 1 s"));
+document.getElementById("btn-enable").onclick = ()=>
+  post("/api/enable").then(r=>{ if(r.ok) log("已重新使能"); });
+document.getElementById("btn-reset").onclick = ()=>
+  post("/api/reset").then(r=>{
+    log(r.ok ? "已发清错序列；等一秒后点「使能」看故障位有没有回来"
+             : "清错失败：" + (r.error || "未知错误"));
+  });
+document.getElementById("btn-speed").onclick = ()=>{
+  const v = prompt(
+    "关节速度上限（度/秒）。0 = 官方全速：J1–J4 172°/s、J5–J7 229°/s；" +
+    "示教可填 5 ~ 30。",
+    state && state.speed_dps > 0 ? String(state.speed_dps) : "0");
+  if(v===null) return;
+  post("/api/speed", {dps: parseFloat(v)}).then(r=>{
+    if(r.ok) log(parseFloat(v) <= 0 ? "速度上限：官方全速" : "速度上限设为 " + v + "°/s");
+  });
+};
+document.getElementById("estop").onclick = ()=>{
+  fetch("/api/estop", {method:"POST"}).catch(()=>{});
+  log("急停：已断使能");
+};
+document.addEventListener("keydown", e=>{
+  if(e.key === "Escape"){ document.getElementById("estop").click(); }
+});
+
+// ---- 3D 视图 -----------------------------------------------------------
+// 姿态来自 /api/model3d（服务端解析 MJCF 的 body/joint 树），外观来自
+// /api/meshes.bin（同一份 URDF 给 RViz 用的视觉 STL 三角形汤）。页面里不存
+// 任何几何常量：模型改了刷一下页面就跟着变，图和真机不会各自漂。
+//
+// 渲染器是 three.js + WebGL。早先是手写 Canvas 2D 的画家算法——那是零依赖的
+// 代价：深度排序按面心，相交和凹面必错；没有 z-buffer，面一重叠就露出后面的
+// 三角形；颜色只有漫反射一项，金属看上去像灰纸。换成 WebGL 后深度测试、抗锯齿、
+// 阴影都由 GPU 做，86470 个三角面在 60 fps 下没有压力。
+// three.js 从 /three.min.js 取（仓库里 tools/web/three.min.js，MIT），不内联。
+let model3d = null;
+let homeQ = [0,0.3,0.2,1,0,0,0];
+let qReal  = homeQ.slice();     // 服务端报来的关节角（弧度）
+let qShown = homeQ.slice();     // 正在画的关节角
+// 插值：每收到一次新角度，就把「当前显示到哪里 → 新角度」排成一条直线，
+// 在两次轮询之间匀速走完。早先的做法是每帧朝目标靠 20%，那是按帧定的比例，
+// 追 170 ms 就收敛，然后干等 230 ms 才来下一个点 —— 2.5 Hz 的一顿一顿正是
+// 这么来的，而且改帧率还会变快慢。
+let qPrev  = homeQ.slice();
+let qNext  = homeQ.slice();
+let qT0 = 0, qT1 = 1;
+const POLL_MS = 150;
+let posesFromServer = false;    // 服务端是否已经报过实测角（决定 home 能不能铺底）
+let viewDirty = true;
+const cam = {yaw:-35*Math.PI/180, elev:22*Math.PI/180, dist:1.05, target:[0,0,0.205]};
+const CAM_HOME = {yaw:cam.yaw, elev:cam.elev, dist:cam.dist, target:cam.target.slice()};
+
+const view = {
+  ready:false, renderer:null, scene:null, camera:null,
+  joints:[],             // 第 i 个关节的旋转 Group + 归一化轴向
+  tip:null,              // 末端法兰所在的 Group（HUD 取它的世界坐标）
+  root:null,
+};
+
+function v3msg(text){ document.getElementById("v3-msg").textContent = text || ""; }
+
+// 程序化环境贴图：等距圆柱投影，上半球亮、下半球暗，横向一道柔光带当灯箱。
+// 只用它给金属件提供反射，不进场景（scene.environment 不画背景），所以
+// 32×16 的分辨率完全够——反射是模糊的，看不出像素。
+function studioEnv(){
+  const w = 64, h = 32;
+  const cv = document.createElement("canvas");
+  cv.width = w; cv.height = h;
+  const g = cv.getContext("2d");
+  const grad = g.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.00, "#eef4ff");
+  grad.addColorStop(0.40, "#8fa2bb");
+  grad.addColorStop(0.52, "#4b5665");
+  grad.addColorStop(1.00, "#141920");
+  g.fillStyle = grad; g.fillRect(0, 0, w, h);
+  g.fillStyle = "rgba(255,255,255,0.85)";
+  g.fillRect(0, h*0.30, w, h*0.06);          // 顶部灯箱
+  g.fillStyle = "rgba(255,240,220,0.35)";
+  g.fillRect(0, h*0.44, w, h*0.03);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
+// URDF/MJCF 的 rpy 是固定轴 X→Y→Z，即 R = Rz(c)·Ry(b)·Rx(a)。three 的
+// Euler('XYZ') 是另一套顺序，单轴时看不出差别、两个轴同时非零就会错，所以
+// 这里显式按四元数乘出来，跟 tools/verify_mjcf_fk.py 的 mat_euler 对齐。
+function urdfQuat(r, p, y){
+  const qx = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0), r);
+  const qy = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), p);
+  const qz = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), y);
+  return qz.multiply(qy).multiply(qx);
+}
+
+function initView3d(){
+  const cv = document.getElementById("c3");
+  if(!window.THREE){
+    v3msg("three.js 没有载入（tools/web/three.min.js 缺失），3D 视图不可用");
+    return false;
+  }
+  let renderer;
+  try{
+    renderer = new THREE.WebGLRenderer({canvas:cv, antialias:true, alpha:false});
+  }catch(e){
+    v3msg("这个浏览器没有可用的 WebGL，3D 视图不可用（关节读数不受影响）");
+    return false;
+  }
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  // 线性光照 + ACES 色调映射：不加的话白漆面直接削到 1.0，连杆上的筋、倒角
+  // 全被冲平，看上去像塑料模型；滚一下曝光才有"白漆金属"的层次。
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0a0c10);
+  // 远处淡出：臂转到背面时不会和背景糊成一片，边缘也能看出进退。
+  scene.fog = new THREE.Fog(0x0a0c10, 1.4, 3.2);
+  // 一张 32×16 的程序化环境贴图（上亮下暗 + 一条柔光带）。金属件没有环境
+  // 反射就只剩漫反射，看上去是灰纸；有了它，圆角处的天光走向才对。不用
+  // RoomEnvironment（那是 addon，得再引一个文件），画个渐变就够。
+  scene.environment = studioEnv();
+
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 20);
+
+  // 三盏灯：主光给形体，补光把背面从纯黑里拉出来，顶光负责金属的高光。
+  // 单靠一盏主光的时候，转到背光那一侧整条臂会黑成一团——这是控制台，任何
+  // 角度都得能看清姿态。
+  const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x1a212b, 0.35);
+  scene.add(hemi);
+  const key = new THREE.DirectionalLight(0xffffff, 1.5);
+  key.position.set(0.75, -1.0, 1.7);
+  key.castShadow = true;
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.camera.left = -0.5; key.shadow.camera.right = 0.5;
+  key.shadow.camera.top = 0.5;   key.shadow.camera.bottom = -0.5;
+  key.shadow.camera.near = 0.1;  key.shadow.camera.far = 4.0;
+  key.shadow.bias = -0.0008;
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x9fc4ff, 0.5);
+  fill.position.set(-1.3, 0.9, 0.7);
+  scene.add(fill);
+  const rim = new THREE.DirectionalLight(0x6f8cff, 0.35);
+  rim.position.set(-0.4, 1.4, -0.8);
+  scene.add(rim);
+
+  // 地面：网格 + 只接阴影的平面。阴影是唯一能让"这东西立在地上"成立的东西，
+  // 没有它，臂看起来是浮在空中的。
+  const grid = new THREE.GridHelper(1.6, 16, 0x2b3644, 0x1b222c);
+  grid.rotation.x = Math.PI / 2;                 // 模型是 Z 朝上
+  grid.material.transparent = true;
+  grid.material.opacity = 0.55;
+  scene.add(grid);
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(3, 3),
+    new THREE.ShadowMaterial({color:0x000000, opacity:0.34}));
+  floor.position.z = -0.0005;                    // 躲开和底座共面的 z-fighting
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  view.renderer = renderer; view.scene = scene; view.camera = camera;
+  view.root = new THREE.Group();
+  scene.add(view.root);
+  view.ready = true;
+  return true;
+}
+
+function resize3d(){
+  if(!view.ready) return;
+  const cv = document.getElementById("c3");
+  const w = cv.clientWidth|0, h = cv.clientHeight|0;
+  if(w < 40 || h < 40) return;
+  if(cv.width === Math.round(w*view.renderer.getPixelRatio()) &&
+     cv.height === Math.round(h*view.renderer.getPixelRatio()) &&
+     Math.abs(view.camera.aspect - w/h) < 1e-4){ return; }
+  view.renderer.setSize(w, h, false);
+  view.camera.aspect = w / h;
+  view.camera.updateProjectionMatrix();
+  viewDirty = true;
+}
+
+// 三角形汤 -> BufferGeometry。flatShading 下不给 normal，GPU 用 dFdx/dFdy 自己
+// 求面法向——正好是 CAD 网格该有的样子（和 RViz 的观感一致），比"焊接顶点再
+// 平均法向"少一堆代码，也不会把 90° 棱边抹成圆弧。
+function meshGeometry(buf, off, verts){
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(
+    new Float32Array(buf, off, verts*3), 3));
+  return geo;
+}
+
+function buildScene(manifest, buf){
+  const root = view.root;
+  const mats = {
+    body: new THREE.MeshStandardMaterial({color:0x9aa4b2, metalness:0.55, roughness:0.36,
+                                          flatShading:true}),
+    link: new THREE.MeshStandardMaterial({color:0xb9c3cf, metalness:0.50, roughness:0.34,
+                                          flatShading:true}),
+    base: new THREE.MeshStandardMaterial({color:0x76808f, metalness:0.62, roughness:0.42,
+                                          flatShading:true}),
+  };
+  let parent = root;
+  let first = null;
+  manifest.links.forEach((L, idx)=>{
+    const frame = new THREE.Group();
+    frame.position.fromArray(L.pos);
+    frame.quaternion.copy(urdfQuat(L.euler[0], L.euler[1], L.euler[2]));
+    parent.add(frame);
+
+    const spin = new THREE.Group();     // 关节旋转发生在这里，轴向是 body 系的
+    frame.add(spin);
+
+    if(L.mesh){
+      const mesh = new THREE.Mesh(
+        meshGeometry(buf, L.mesh.offset, L.mesh.verts),
+        idx === 0 ? mats.base : (L.joint ? mats.link : mats.body));
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      spin.add(mesh);
+      if(!first) first = mesh;
+    }
+    if(L.joint){
+      view.joints[L.joint.index] = {
+        spin: spin,
+        axis: new THREE.Vector3(L.joint.axis[0], L.joint.axis[1], L.joint.axis[2]).normalize(),
+      };
+    }
+    view.tip = spin;                    // 一路往下走，最后就是法兰那一节
+    parent = spin;
+  });
+
+  // 末端标记：小球 + 三根 6 cm 的坐标轴。RViz 的 TF 轴一眼就能看出朝向，
+  // 而姿态对不对（尤其 J4/J6 的翻转）看位置数值是看不出来的。
+  const marker = new THREE.Group();
+  const ball = new THREE.Mesh(
+    new THREE.SphereGeometry(0.007, 16, 12),
+    new THREE.MeshBasicMaterial({color:0xffcc66}));
+  marker.add(ball);
+  const axes = [[1,0,0,0xff5566],[0,1,0,0x4fd07a],[0,0,1,0x4fa3ff]];
+  for(const [x,y,z,color] of axes){
+    const geo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0,0,0), new THREE.Vector3(x*0.06, y*0.06, z*0.06)]);
+    marker.add(new THREE.Line(geo, new THREE.LineBasicMaterial({color:color})));
+  }
+  if(view.tip) view.tip.add(marker);
+  view.marker = marker;
+}
+
+function applyPose3d(q){
+  for(let i=0;i<7;i++){
+    const j = view.joints[i];
+    if(j) j.spin.quaternion.setFromAxisAngle(j.axis, q[i] || 0);
+  }
+}
+
+// 按 home 姿态取景。手臂是朝 +x/+y 伸出去的，画面中心（底座）不是视觉重心；
+// 不校正的话整条臂会挤在左上角，右下空一大块。
+// 做法是把包围盒的 8 个角投影到裁剪空间，按投影后的偏心和尺寸反过来调
+// target/dist —— 比"取包围盒中心 + 一个手调的系数"稳，画布比例变了也不会
+// 忽大忽小。
+// 取景固定按 home 算，不按当前姿态：臂在自重下沉时会变矮，若跟着当前姿态
+// 取景，同一个页面在"模型先加载"和"轮询先回来"两种时序下会得到两个距离，
+// 看起来像凭空缩放。
+function frameCamera(){
+  applyPose3d(homeQ);
+  view.root.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(view.root);
+  if(box.isEmpty()) return;
+  const camera = view.camera, cv = document.getElementById("c3");
+  const aspect = Math.max(0.4, (cv.clientWidth||640) / Math.max(1, cv.clientHeight||400));
+  camera.aspect = aspect;
+  camera.updateProjectionMatrix();
+
+  // 相机基向量（和 placeCamera 用同一套 yaw/elev 定义）
+  const ce = Math.cos(cam.elev), se = Math.sin(cam.elev);
+  const cy = Math.cos(cam.yaw),  sy = Math.sin(cam.yaw);
+  const fwd = new THREE.Vector3(ce*sy, -ce*cy, -se).normalize();
+  const right = new THREE.Vector3(fwd.y, -fwd.x, 0).normalize();
+  const up = new THREE.Vector3().crossVectors(right, fwd).normalize();
+
+  const target = box.getCenter(new THREE.Vector3());
+  const tanV = Math.tan(camera.fov * Math.PI / 360);
+  const tanH = tanV * aspect;
+  // 解析求"刚好装下"的距离：把每个顶点投到 (right, up, fwd) 上，要求
+  // |x| <= tanH·(dist + w) 且 |y| <= tanV·(dist + w)，w 是顶点沿视线方向的
+  // 坐标（正 = 比 target 更远，可以更近一点）。取全部顶点的最大值就是最小
+  // 可行距离。
+  //
+  // 用顶点而不是包围盒的 8 个角：斜着伸出去的臂，盒子角上基本都是空的，
+  // 按角取景会把画面缩掉三分之一（试过，0.97 m 时臂只占卡片一半）。
+  // 26 万个顶点扫一遍约 15 ms，只在加载时算一次。
+  let dist = 0.35;
+  const d = new THREE.Vector3();
+  view.root.traverse(obj => {
+    const pos = obj.geometry && obj.geometry.attributes && obj.geometry.attributes.position;
+    if(!pos) return;
+    for(let i = 0; i < pos.count; i++){
+      d.fromBufferAttribute(pos, i).applyMatrix4(obj.matrixWorld).sub(target);
+      const w = d.dot(fwd);
+      dist = Math.max(dist, Math.abs(d.dot(right))/tanH - w,
+                            Math.abs(d.dot(up))/tanV - w);
+    }
+  });
+  cam.target = [target.x, target.y, target.z];
+  cam.dist = dist * 1.04;              // 4% 边距，别贴边
+  CAM_HOME.yaw = cam.yaw; CAM_HOME.elev = cam.elev;
+  CAM_HOME.dist = cam.dist; CAM_HOME.target = cam.target.slice();
+  viewDirty = true;
+}
+
+// 相机位置由 (yaw, elev, dist, target) 决定，渲染和取景都用这一个函数，
+// 否则两边各写一份迟早不一致。
+function placeCamera(t, dist){
+  const ce = Math.cos(cam.elev), se = Math.sin(cam.elev);
+  const cy = Math.cos(cam.yaw),  sy = Math.sin(cam.yaw);
+  view.camera.position.set(t.x - dist*ce*sy, t.y + dist*ce*cy, t.z + dist*se);
+  view.camera.up.set(0,0,1);
+  view.camera.lookAt(t.x, t.y, t.z);
+}
+
+let hudTip = "", hudCam = "";
+function render3d(){
+  if(!view.ready) return;
+  resize3d();
+  const t = new THREE.Vector3(cam.target[0], cam.target[1], cam.target[2]);
+  placeCamera(t, cam.dist);
+  view.renderer.render(view.scene, view.camera);
+
+  if(view.tip){
+    const p = new THREE.Vector3();
+    view.tip.getWorldPosition(p);
+    const text = (p.x*100).toFixed(1)+" / "+(p.y*100).toFixed(1)+" / "+(p.z*100).toFixed(1)+" cm";
+    if(text !== hudTip){ document.getElementById("v3-tip").textContent = text; hudTip = text; }
+  }
+  const ctext = (cam.yaw*180/Math.PI).toFixed(0)+"° / "+
+                (cam.elev*180/Math.PI).toFixed(0)+"° · "+cam.dist.toFixed(2)+" m";
+  if(ctext !== hudCam){ document.getElementById("v3-cam").textContent = ctext; hudCam = ctext; }
+}
+
+// 按轮询间隔匀速插值：两次采样之间的速度是常数，所以臂在画面上是匀速走，
+// 不是「冲一下停一下」。静止时 qPrev == qNext，不重画，空闲开销为 0。
+function tick(){
+  requestAnimationFrame(tick);
+  const now = performance.now();
+  let a = (now - qT0) / Math.max(1, qT1 - qT0);
+  if(a > 1) a = 1;                 // 轮询迟到就停在上一帧，不回跳也不外推
+  if(a < 0) a = 0;
+  let moving = false;
+  for(let i=0;i<7;i++){
+    const v = qPrev[i] + (qNext[i] - qPrev[i]) * a;
+    if(Math.abs(v - qShown[i]) > 1e-6){ qShown[i] = v; moving = true; }
+  }
+  if(moving || viewDirty){
+    viewDirty = false;
+    applyPose3d(qShown);
+    render3d();
+  }
+}
+
+// 两次轮询之间把姿态匀速插过去。起点取「当前画到的地方」而不是上一次的目标，
+// 这样即使某个轮询来晚了，画面也不会先回跳再前进。
+function retargetArm(next){
+  const now = performance.now();
+  qPrev = qShown.slice();
+  qNext = next.slice();
+  qT0 = now;
+  qT1 = now + POLL_MS;
+}
+
+function syncArm(s){
+  const hasQ = !!(s.q_deg && s.q_deg.length === 7);
+  if(hasQ) posesFromServer = true;
+  // 姿态优先用服务端报来的实测角：连上了是自己的读数，没连但 ROS2 那边
+  // 有真机在跑就是它的读数（mirror）。两者都拿不到才回落到 home 参考值。
+  qReal = hasQ ? s.q_deg.map(v=>v*Math.PI/180) : homeQ.slice();
+  retargetArm(qReal);
+  if(s.connected){
+    v3msg(s.fault ? "故障：" + s.fault
+          : (s.servo && !s.servo.running ? "伺服环已停止，臂在自重下沉" : ""));
+  }else if(s.mirror && hasQ){
+    v3msg("真机实测（只读）· " + (s.enabled ? "已使能" : "未使能，松闸下沉")
+          + (s.stale ? " · 数据 " + Math.round(s.age_s || 0) + " s 未更新" : ""));
+  }else if(s.frozen && hasQ){
+    // 冻结姿态只代表"断开那一刻"，断使能之后臂会因自重继续下沉 —— 这么说
+    // 不是免责，是让人别拿这张图去判断此刻的空间位置。
+    v3msg("已断开 · 显示断开前读数（" + fmtAge(s.age_s) + " 前，此刻可能已下沉）");
+  }else{
+    v3msg(model3d ? "未连接 · 显示 home 参考姿态" : "");
+  }
+}
+
+(function wireView3d(){
+  const cv = document.getElementById("c3");
+  let drag = null;
+  cv.addEventListener("pointerdown", e=>{
+    drag = {x:e.clientX, y:e.clientY};
+    try{ cv.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  cv.addEventListener("pointermove", e=>{
+    if(!drag) return;
+    cam.yaw  -= (e.clientX - drag.x)*0.008;
+    cam.elev += (e.clientY - drag.y)*0.006;
+    cam.elev = Math.max(-0.18, Math.min(1.40, cam.elev));
+    drag = {x:e.clientX, y:e.clientY};
+    viewDirty = true;
+  });
+  const stop = ()=>{ drag = null; };
+  cv.addEventListener("pointerup", stop);
+  cv.addEventListener("pointercancel", stop);
+  cv.addEventListener("wheel", e=>{
+    e.preventDefault();
+    cam.dist = Math.max(0.30, Math.min(3.0, cam.dist*Math.exp(e.deltaY*0.0012)));
+    viewDirty = true;
+  }, {passive:false});
+  cv.addEventListener("dblclick", ()=>{
+    cam.yaw = CAM_HOME.yaw; cam.elev = CAM_HOME.elev;
+    cam.dist = CAM_HOME.dist; cam.target = CAM_HOME.target.slice();
+    viewDirty = true;
+  });
+  // 卡片宽度随窗口变，canvas 的 clientWidth 也跟着变；只听 window.resize 会
+  // 漏掉"侧栏折行但窗口没变"的情况，画面就会被拉成非等比。
+  if(window.ResizeObserver) new ResizeObserver(()=>{ viewDirty = true; }).observe(cv);
+  window.addEventListener("resize", ()=>{ viewDirty = true; });
+})();
+
+function loadModel3d(){
+  // 两路并发：清单 2 KB，网格 3 MB。后者只在首屏拉一次，之后浏览器缓存。
+  Promise.all([
+    fetch("/api/model3d").then(r=>r.json()),
+    fetch("/api/meshes.bin").then(r=>{
+      if(!r.ok) throw new Error("HTTP " + r.status);
+      return r.arrayBuffer();
+    }),
+  ]).then(([d, buf])=>{
+    if(!d.ok){ v3msg("3D 模型不可用：" + (d.error || "未知错误")); return; }
+    if(!initView3d()) return;
+    if(d.mesh_bytes && buf.byteLength !== d.mesh_bytes){
+      v3msg("网格数据长度不符：收到 " + buf.byteLength + " 字节，清单说 " + d.mesh_bytes);
+      return;
+    }
+    model3d = d;
+    if(d.home && d.home.length === 7){
+      homeQ = d.home.slice();
+      // 只有服务器还没报过实测角时才拿 home 铺底。模型加载可能比第一次轮询
+      // 还慢，无条件覆盖会把已经画上去的真实姿态打回 home，看着像"刚连上
+      // 又断了"。
+      if(!posesFromServer){
+        qReal = d.home.slice();
+        qShown = d.home.slice();
+        qPrev = d.home.slice();
+        qNext = d.home.slice();
+      }
+    }
+    buildScene(d, buf);
+    frameCamera();
+    applyPose3d(qShown);
+    // 文案交给 syncArm 每轮决定，这里不写，否则模型加载完的瞬间会把
+    // 「真机实测」盖成 home。
+    viewDirty = true;
+    v3msg("");
+    if(sessionStorage.getItem("v3-wired") === "1") return;
+    sessionStorage.setItem("v3-wired","1");
+    const n = d.links.filter(L=>L.mesh).length;
+    log("3D 视图已加载：" + n + " 个连杆 / " + d.triangles + " 个三角面，"
+        + (d.geometry === "visual" ? "视觉网格（与 RViz 同源）" : "碰撞凸包（简化）"));
+  }).catch(e=> v3msg("3D 模型加载失败：" + (e && e.message ? e.message : e)));
+}
+
+buildJoints();
+loadModel3d();
+requestAnimationFrame(tick);
+setInterval(poll, POLL_MS);
+poll();
+</script>
+</body>
+</html>

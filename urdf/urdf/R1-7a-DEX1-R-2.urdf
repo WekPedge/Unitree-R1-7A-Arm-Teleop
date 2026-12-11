@@ -1,0 +1,569 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="R1-7a-DEX1-R-2">
+  <link
+    name="base_link">
+    <inertial>
+      <origin
+        xyz="-0.00010643 0.0010041 0.023203"
+        rpy="0 0 0" />
+      <mass
+        value="1.7759" />
+      <inertia
+        ixx="0.0014112"
+        ixy="-1.7968E-06"
+        ixz="-1.2255E-06"
+        iyy="0.001783"
+        iyz="8.2296E-06"
+        izz="0.0025584" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/base_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="Link1">
+    <inertial>
+      <origin
+        xyz="2.156E-08 -9.6233E-09 0.045314"
+        rpy="0 0 0" />
+      <mass
+        value="0.89452" />
+      <inertia
+        ixx="0.00082526"
+        ixy="-1.1484E-09"
+        ixz="7.1331E-10"
+        iyy="0.0006531"
+        iyz="-5.9698E-10"
+        izz="0.00059909" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link1.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.69804 0.69804 0.69804 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J1"
+    type="revolute">
+    <origin
+      xyz="0 0 0.069"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="Link1" />
+    <axis
+      xyz="0 0 -1" />
+    <limit
+      lower="-2.685066"
+      upper="2.685066"
+      effort="60"
+      velocity="18.7" />
+  </joint>
+  <link
+    name="Link2">
+    <inertial>
+      <origin
+        xyz="0.0017013 0.063321 -0.0042531"
+        rpy="0 0 0" />
+      <mass
+        value="0.74773" />
+      <inertia
+        ixx="0.001137"
+        ixy="9.3E-05"
+        ixz="-6E-06"
+        iyy="0.000672"
+        iyz="3.2E-05"
+        izz="0.001314" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link2.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.69804 0.69804 0.69804 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J2"
+    type="revolute">
+    <origin
+      xyz="0 0 0.0469"
+      rpy="0 0 0" />
+    <parent
+      link="Link1" />
+    <child
+      link="Link2" />
+    <axis
+      xyz="1 0 0" />
+    <limit
+      lower="0"
+      upper="3.117247"
+      effort="60"
+      velocity="18.7" />
+  </joint>
+  <link
+    name="Link3">
+    <inertial>
+      <origin
+        xyz="-0.0062069 0.075751 0.012556"
+        rpy="0 0 0" />
+      <mass
+        value="0.71845" />
+      <inertia
+        ixx="0.000746"
+        ixy="2.9E-05"
+        ixz="1.3E-05"
+        iyy="0.000558"
+        iyz="-8.6E-05"
+        izz="0.000728" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link3.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.69804 0.69804 0.69804 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link3.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J3"
+    type="revolute">
+    <origin
+      xyz="0 0.1085 -0.00479263445021563"
+      rpy="0 0 0" />
+    <parent
+      link="Link2" />
+    <child
+      link="Link3" />
+    <axis
+      xyz="0 -1 0" />
+    <limit
+      lower="-3.455852"
+      upper="0.313852"
+      effort="33"
+      velocity="33.4" />
+  </joint>
+  <link
+    name="Link4">
+    <inertial>
+      <origin
+        xyz="-0.020915 -0.070455 0.060056"
+        rpy="0 0 0" />
+      <mass
+        value="0.85572" />
+      <inertia
+        ixx="0.001009"
+        ixy="-8.4E-05"
+        ixz="6.3E-05"
+        iyy="0.000707"
+        iyz="0.000139"
+        izz="0.00093" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link4.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.69804 0.69804 0.69804 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link4.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J4"
+    type="revolute">
+    <origin
+      xyz="0.025 0.0824079588219822 0.0161914700107052"
+      rpy="0 0 0" />
+    <parent
+      link="Link3" />
+    <child
+      link="Link4" />
+    <axis
+      xyz="1 0 0" />
+    <limit
+      lower="-3.127956"
+      upper="0"
+      effort="33"
+      velocity="33.4" />
+  </joint>
+  <link
+    name="Link5">
+    <inertial>
+      <origin
+        xyz="0.00042498 -0.043121 0.00020709"
+        rpy="0 0 0" />
+      <mass
+        value="0.59294" />
+      <inertia
+        ixx="0.00050564"
+        ixy="2.1214E-06"
+        ixz="-9.4514E-07"
+        iyy="0.00034914"
+        iyz="-1.0922E-06"
+        izz="0.00050115" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link5.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.69804 0.69804 0.69804 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link5.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J5"
+    type="revolute">
+    <origin
+      xyz="-0.022313900067566 -0.107859331137535 0.0628767750274236"
+      rpy="-0.0174532925199366 0 0" />
+    <parent
+      link="Link4" />
+    <child
+      link="Link5" />
+    <axis
+      xyz="0 1 0" />
+    <limit
+      lower="-2.245295"
+      upper="2.245295"
+      effort="33"
+      velocity="33.4" />
+  </joint>
+  <link
+    name="Link6">
+    <inertial>
+      <origin
+        xyz="-1.3033E-07 -0.0098039 8.3267E-17"
+        rpy="0 0 0" />
+      <mass
+        value="0.391" />
+      <inertia
+        ixx="0.00014242"
+        ixy="9.5886E-10"
+        ixz="1.9963E-11"
+        iyy="0.00014737"
+        iyz="1.742E-21"
+        izz="0.00015188" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link6.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.69804 0.69804 0.69804 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link6.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J6"
+    type="revolute">
+    <origin
+      xyz="-1.1462E-05 -0.1072 0.00069991"
+      rpy="0 -0.016375 0" />
+    <parent
+      link="Link5" />
+    <child
+      link="Link6" />
+    <axis
+      xyz="-1 0 0" />
+    <limit
+      lower="-0.744775"
+      upper="0.744775"
+      effort="10"
+      velocity="37.7" />
+  </joint>
+  <link
+    name="Link7">
+    <inertial>
+      <origin
+        xyz="-3.7761E-05 -0.042265 -0.0035063"
+        rpy="0 0 0" />
+      <mass
+        value="0.1548" />
+      <inertia
+        ixx="0.000105"
+        ixy="0"
+        ixz="0"
+        iyy="7.3E-05"
+        iyz="0"
+        izz="6.7E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link7.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link7.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="J7"
+    type="revolute">
+    <origin
+      xyz="0 -0.01 0"
+      rpy="0 0 0" />
+    <parent
+      link="Link6" />
+    <child
+      link="Link7" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      lower="-1.534505"
+      upper="1.534505"
+      effort="10"
+      velocity="37.7" />
+  </joint>
+  <link
+    name="Link_finger_1">
+    <inertial>
+      <origin
+        xyz="-0.0043496 -0.026528 -0.0050959"
+        rpy="0 0 0" />
+      <mass
+        value="0.061798" />
+      <inertia
+        ixx="4.3E-05"
+        ixy="-1.6E-05"
+        ixz="5E-06"
+        iyy="3E-05"
+        iyz="-8E-06"
+        izz="6.3E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link_finger_1.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.89804 0.91765 0.92941 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link_finger_1.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="Joint_finger_1"
+    type="prismatic">
+    <origin
+      xyz="-2.4017E-05 -0.11094 0"
+      rpy="0 0 -0.0002165" />
+    <parent
+      link="Link7" />
+    <child
+      link="Link_finger_1" />
+    <axis
+      xyz="1 0 0" />
+    <limit
+      lower="0"
+      upper="0.041"
+      effort="0"
+      velocity="0" />
+  </joint>
+  <link
+    name="Link_finger_2">
+    <inertial>
+      <origin
+        xyz="0.0046977 -0.026528 0.0050959"
+        rpy="0 0 0" />
+      <mass
+        value="0.061798" />
+      <inertia
+        ixx="4.3E-05"
+        ixy="1.6E-05"
+        ixz="5E-06"
+        iyy="3E-05"
+        iyz="8E-06"
+        izz="6.3E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link_finger_2.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.89804 0.91765 0.92941 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://R1-7a-DEX1-R-2/meshes/Link_finger_2.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="Joint_finger_2"
+    type="prismatic">
+    <origin
+      xyz="-2.4017E-05 -0.11094 0"
+      rpy="0 0 -0.0002165" />
+    <parent
+      link="Link7" />
+    <child
+      link="Link_finger_2" />
+    <axis
+      xyz="-1 0 0" />
+    <limit
+      lower="0"
+      upper="0.041"
+      effort="0"
+      velocity="0" />
+  </joint>
+</robot>
