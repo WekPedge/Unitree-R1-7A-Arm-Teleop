@@ -2,12 +2,21 @@
 
 用七个飞特 STS3215 舵机的编码器读取自制主动臂的姿态，通过 ROS 2 控制宇树 R1-7A 内走线右臂和 M4010 夹爪。主动臂由人手带动，软件只读七轴位置。从动臂按规划的位置和速度跟随，包含空爪重力补偿与近基座下探映射。遥操会话自动录制 ROS 2 bag。
 
+## 实机演示
+
+| 自制七轴主动臂 | R1-7A 桌面取放 |
+| :---: | :---: |
+| [<img src="docs/media/leader-arm.png" alt="装配完成的七轴主动臂，底座上装有舵机总线转接板" width="480">](docs/media/leader-arm.png) | [<img src="docs/media/teleop-preview.webp" alt="操作者拨动主动臂，R1-7A 的夹爪随之移向桌上的纸盒" width="200">](docs/media/teleop-demo.mp4) |
+
+[完整遥操演示（MP4，1 分 09 秒）](docs/media/teleop-demo.mp4)
+
 **首次使用**按下文依次构建、辨认两个串口、标定主动臂，再用模拟从动臂核对操作。已完成标定的同一套设备，日常可直接跳到 [启动真机遥操](#启动真机遥操)。主动控制器结构图纸将放在 [Mechanical_Structure/](Mechanical_Structure/)，目前待补充。
 
 ## 项目结构
 
 | 目录 | 内容 |
 | --- | --- |
+| [docs/media/](docs/media/) | 主动臂实物照片、实机演示视频和首页动图。 |
 | [Mechanical_Structure/](Mechanical_Structure/) | 自制主动控制器的结构图纸与装配资料预留目录。 |
 | [Controller_Arm/](Controller_Arm/) | 飞特串口采集器、端点和参考姿态标定、七轴映射、夹爪按键、MuJoCo 主动臂预览及 ROS 跟随桥接。 |
 | [drivers/](drivers/) | ROS 2 从动臂驱动、消息与服务。管理电机使能、实测反馈、模式切换、串口和模拟后端。 |
