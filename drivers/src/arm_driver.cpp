@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <condition_variable>
 #include <iomanip>
@@ -31,7 +32,7 @@ using Transition = srv::Transition;
 constexpr int kFaultClearRounds = 5;
 constexpr auto kFaultClearInterval = 20ms;
 
-enum class State { Disabled, Hold, WaitingCommand, ReturningJ6, Control, FaultHold };
+enum class State { Disabled, Hold, WaitingCommand, ReturningJ6, Control, FeedbackHold, FaultHold };
 
 const char* name(State state) {
   switch (state) {
@@ -40,6 +41,7 @@ const char* name(State state) {
     case State::WaitingCommand: return "WAITING_COMMAND";
     case State::ReturningJ6: return "RETURNING_J6";
     case State::Control: return "CONTROL";
+    case State::FeedbackHold: return "FEEDBACK_HOLD";
     case State::FaultHold: return "FAULT_HOLD";
   }
   return "UNKNOWN";
@@ -401,13 +403,53 @@ class ArmDriver : public rclcpp::Node {
   }
 
   bool transition(const std::string& action, std::string& detail) {
-    if (action.compare(0, kGravitySource.size(), kGravitySource) == 0) {
-      const auto id = parseGravitySource(std::string_view(action).substr(kGravitySource.size()));
+    if (action.compare(0, kTeleopHold.size(), kTeleopHold) == 0) {
+      const auto id = parseGravitySource(std::string_view(action).substr(kTeleopHold.size()));
+      if (!teleop_ || !id || id != gravity_source_ ||
+          (state_ != State::Control && state_ != State::FeedbackHold)) {
+        detail = "no matching live teleop session";
+        return false;
+      }
+      // Capture support in the bus thread, never from the controller's
+      // delayed view of the encoder. Repeated requests do not extend the window.
+      hold_requested_ = state_ == State::Control;
+      detail = "teleop hold requested";
+      return true;
+    }
+    if (action.compare(0, kTeleopResume.size(), kTeleopResume) == 0) {
+      // A zero-speed command alone cannot authorize resumption. Require a
+      // sample from this specific recovery window before accepting a seed.
+      const auto payload = std::string_view(action).substr(kTeleopResume.size());
+      const auto split = payload.find(':');
+      const auto id = parseGravitySource(payload.substr(0, split));
+      if (!teleop_ || !id || id != gravity_source_ || split == std::string_view::npos ||
+          state_ != State::FeedbackHold || !resume_after_ns_) {
+        detail = "teleop feedback hold not ready";
+        return false;
+      }
+      std::int64_t sample_ns{};
+      const auto end = payload.data() + payload.size();
+      const auto parsed = std::from_chars(payload.data() + split + 1, end, sample_ns);
+      const auto now_ns = system_clock_.now().nanoseconds();
+      if (parsed.ec != std::errc{} || parsed.ptr != end || sample_ns < resume_after_ns_ ||
+          sample_ns > now_ns || std::chrono::nanoseconds(now_ns - sample_ns) > feedback_timeout_) {
+        detail = "waiting for fresh post-settle feedback";
+        return false;
+      }
+      if (!resume_armed_ns_) resume_armed_ns_ = now_ns;
+      detail = "waiting for stationary teleop seed";
+      return true;
+    }
+    const bool teleop = action.compare(0, kTeleopSource.size(), kTeleopSource) == 0;
+    if (teleop || action.compare(0, kGravitySource.size(), kGravitySource) == 0) {
+      const auto prefix = teleop ? kTeleopSource : kGravitySource;
+      const auto id = parseGravitySource(std::string_view(action).substr(prefix.size()));
       if (!id || state_ != State::WaitingCommand || latest_ || (gravity_source_ && gravity_source_ != id)) {
         detail = "gravity publisher requires an idle motion session";
         return false;
       }
       gravity_source_ = id;
+      teleop_ = teleop;
       detail = "GRAVITY_SOURCE_READY";
       return true;
     }
@@ -486,6 +528,11 @@ class ArmDriver : public rclcpp::Node {
       latest_source_ns_ = 0;
       j6_returned_ = false;
       gravity_source_.reset();
+      teleop_ = false;
+      hold_requested_ = false;
+      last_cycle_ = {};
+      max_cycle_gap_ms_ = max_write_ms_ = max_feedback_age_ms_ = 0.;
+      feedback_holds_ = feedback_resumes_ = 0;
       motion_active_ = true;
       state_ = State::WaitingCommand;
       fault_reason_.clear();
@@ -523,12 +570,19 @@ class ArmDriver : public rclcpp::Node {
       return;
     }
     std::lock_guard<StateMutex> lock(state_mutex_);
-    if (!motion_active_ || (state_ != State::WaitingCommand && state_ != State::Control) ||
+    if (!motion_active_ || (state_ != State::WaitingCommand && state_ != State::Control &&
+                            state_ != State::FeedbackHold) ||
         stamp < motion_started_ns_ || stamp <= latest_source_ns_) {
       return;
     }
     if (gravity_source_ && !std::equal(gravity_source_->begin(), gravity_source_->end(), sender.data)) return;
     if (!validCommand(message, gravity_source_.has_value())) return;
+    if (state_ == State::FeedbackHold) {
+      // Never replay a queued trajectory or a gripper effort after a pause.
+      if (!resume_armed_ns_ || stamp <= resume_armed_ns_ || message.tau[kGripperJointIndex] != 0. ||
+          message.kp[kGripperJointIndex] <= 0. ||
+          std::any_of(message.dq.begin(), message.dq.end(), [](double dq) { return dq != 0.; })) return;
+    }
     latest_source_ns_ = stamp;
     command_received_ = rx;
     latest_ = message;
@@ -575,6 +629,9 @@ class ArmDriver : public rclcpp::Node {
          << "\",\"motion_active\":" << motion_active_ << ",\"target_rate_hz\":" << rate_hz_
          << ",\"cycles\":" << cycles_ << ",\"missed_periods\":" << missed_periods_
          << ",\"write_errors\":" << write_errors_
+         << ",\"max_cycle_gap_ms\":" << max_cycle_gap_ms_ << ",\"max_write_ms\":" << max_write_ms_
+         << ",\"max_feedback_age_ms\":" << max_feedback_age_ms_
+         << ",\"feedback_holds\":" << feedback_holds_ << ",\"feedback_resumes\":" << feedback_resumes_
          << ",\"feedback\":[";
     for (std::size_t i = 0; i < kJointCount; ++i) {
       const auto& sample = feedback_[i];
@@ -642,10 +699,67 @@ class ArmDriver : public rclcpp::Node {
     publish_ready_.notify_one();
   }
 
-  void cycle() {
-    sampleFeedback();
-    const auto now = Clock::now();
-    if (!allHealthy(now)) {
+  static double milliseconds(Clock::duration duration) {
+    return std::chrono::duration<double, std::milli>(duration).count();
+  }
+
+  void checkFeedback(Clock::time_point now) {
+    const auto gap = last_cycle_ == Clock::time_point{} ? Clock::duration::zero() : now - last_cycle_;
+    last_cycle_ = now;
+    max_cycle_gap_ms_ = std::max(max_cycle_gap_ms_, milliseconds(gap));
+    const auto oldest = std::min_element(feedback_.begin(), feedback_.end(),
+        [](const auto& a, const auto& b) { return a.received_at < b.received_at; });
+    const auto age = now - oldest->received_at;
+    if (oldest->received_at != Clock::time_point{})
+      max_feedback_age_ms_ = std::max(max_feedback_age_ms_, milliseconds(age));
+    const bool stale = !allHealthy(now);
+    const bool late = gap > feedback_timeout_;
+    if (teleop_ && (state_ == State::Control || state_ == State::FeedbackHold) &&
+        (stale || late || hold_requested_ || state_ == State::FeedbackHold)) {
+      // Only an age/dispatch gap qualifies. Never clear motor or transport faults.
+      if (std::any_of(feedback_.begin(), feedback_.end(), [](const auto& f) {
+            return f.mode != 1 || f.timeout || f.error_code != 0 || !finiteFeedback(f) ||
+                   f.received_at == Clock::time_point{};
+          })) {
+        enterFault("feedback_unhealthy", now);
+        return;
+      }
+      if (age >= kFeedbackRecoveryWindow || gap >= kFeedbackRecoveryWindow ||
+          (state_ == State::FeedbackHold && now - paused_at_ >= kFeedbackRecoveryWindow)) {
+        enterFault("feedback_recovery_timeout", now);
+        return;
+      }
+      if (state_ == State::Control) {
+        if (now - command_received_ > command_timeout_) {
+          enterFault("command_timeout", now);
+          return;
+        }
+        lockPose(now);
+        state_ = State::FeedbackHold;
+        fault_reason_ = late ? "cycle_gap" : stale ? "feedback_stale" : "controller_timing";
+        hold_requested_ = false;
+        paused_at_ = now;
+        ++feedback_holds_;
+        RCLCPP_WARN(get_logger(), "FEEDBACK_HOLD %s: cycle %.2f ms, previous write %.2f ms, oldest J%zu %.2f ms",
+                    fault_reason_.c_str(), milliseconds(gap), last_write_ms_,
+                    static_cast<std::size_t>(oldest - feedback_.begin()) + 1, milliseconds(age));
+      }
+      if (stale || late || oldest->received_at <= paused_at_) {
+        healthy_since_ = {};
+        resume_after_ns_ = resume_armed_ns_ = 0;
+        latest_.reset();
+      } else if (healthy_since_ == Clock::time_point{}) {
+        healthy_since_ = oldest->received_at;
+      } else if (!resume_after_ns_ && oldest->received_at - healthy_since_ >= kFeedbackSettle) {
+        resume_after_ns_ = system_clock_.now().nanoseconds();
+      } else if (resume_armed_ns_ && latest_ && now - command_received_ <= feedback_timeout_) {
+        // A new zero-speed anchor from the registered controller completed the handshake.
+        state_ = State::Control;
+        fault_reason_.clear();
+        ++feedback_resumes_;
+        RCLCPP_INFO(get_logger(), "CONTROL after %.2f ms of FEEDBACK_HOLD", milliseconds(now - paused_at_));
+      }
+    } else if (stale) {
       enterFault("feedback_unhealthy", now);
     } else if (state_ == State::Control && now - command_received_ > command_timeout_) {
       enterFault("command_timeout", now);
@@ -653,6 +767,12 @@ class ArmDriver : public rclcpp::Node {
                now - command_received_ <= command_timeout_) {
       state_ = State::Control;
     }
+  }
+
+  void cycle() {
+    sampleFeedback();
+    const auto now = Clock::now();
+    checkFeedback(now);
 
     auto commands = state_ == State::Control ? motionCommand() : hold_commands_;
     bool returned = false;
@@ -670,7 +790,10 @@ class ArmDriver : public rclcpp::Node {
     const auto dispatched_at = system_clock_.now();
     std::optional<JointCommand> applied;
     try {
+      const auto write_start = Clock::now();
       backend_->step(commands);
+      last_write_ms_ = milliseconds(Clock::now() - write_start);
+      max_write_ms_ = std::max(max_write_ms_, last_write_ms_);
       // feedback_ is still the healthy pre-write snapshot. A thrown write,
       // pending target or subsequent bad feedback must never change the latch.
       if (state_ == State::ReturningJ6) {
@@ -802,6 +925,12 @@ class ArmDriver : public rclcpp::Node {
   State state_{State::Disabled};
   bool motion_active_{false};
   std::optional<GravitySourceId> gravity_source_;
+  bool teleop_{false};
+  bool hold_requested_{false};
+  Clock::time_point last_cycle_{}, paused_at_{}, healthy_since_{};
+  std::int64_t resume_after_ns_{}, resume_armed_ns_{};
+  double max_cycle_gap_ms_{}, max_feedback_age_ms_{}, last_write_ms_{}, max_write_ms_{};
+  std::uint64_t feedback_holds_{}, feedback_resumes_{};
   std::string fault_reason_;
   Commands hold_commands_{};
   JointValues position_cmd_{};

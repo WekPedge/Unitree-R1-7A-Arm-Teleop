@@ -23,13 +23,16 @@ start_motion() {
     recorder_name="r1_arm_bag_$$_$RANDOM"
     printf '%s\n' "$bag_path" > "$recorder_path_file"
     local -a topics=(/r1_arm/command /r1_arm/applied_command /r1_arm/feedback)
+    local -a recorder_priority=()
     if [[ ${R1_RECORD_CARTESIAN:-0} == 1 ]]; then
         topics+=(/r1_arm/cartesian/{reference,target,correction,pose,status})
     fi
     if [[ ${R1_RECORD_LEADER:-0} == 1 ]]; then
         topics+=(/r1_arm/leader/target /r1_arm/cartesian/status)
+        # nice execs the recorder in place, preserving its PID and SIGINT handling.
+        recorder_priority=(nice -n 5)
     fi
-    env --default-signal=INT --default-signal=QUIT setsid ros2 bag record \
+    env --default-signal=INT --default-signal=QUIT setsid "${recorder_priority[@]}" ros2 bag record \
         --node-name "$recorder_name" --disable-keyboard-controls --include-unpublished-topics \
         --output "$bag_path" --topics "${topics[@]}" \
         </dev/null >"$run_dir/recorder.log" 2>&1 9>&- &

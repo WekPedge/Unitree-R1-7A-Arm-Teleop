@@ -50,7 +50,7 @@ class Pose:
     overrun: tuple
     unwrapped: tuple
 
-    def targets(self, reverse):
+    def targets(self, reverse, *, open_fraction=.5):
         # Exchange calibrated endpoints, including asymmetric J2, J3 and J4.
         return tuple(max(j.lo, min(j.hi, j.lo + j.hi - q)) if j.name in reverse else q
                      for j, q in zip(JOINTS, self.angles, strict=True))
@@ -140,7 +140,7 @@ class FollowMap:
             raise ValueError("min_finger_z_mm 必须是有限的毫米数值")
         self.min_finger_z = None if floor_mm is None else floor_mm / 1000
 
-    def apply(self, pose):
+    def apply(self, pose, *, trim_shoulder=True):
         # Use the accumulated ticks, never a shortest-path difference between poses.
         # Only the output is clipped. The measured fold exceeds the old J4/J6 stops.
         fold = self.references["fold"]
@@ -149,7 +149,7 @@ class FollowMap:
             scale = self.gains[i] * math.tau / PERIOD
             ticks = self.directions[i] * (pose.unwrapped[i] - fold.unwrapped[i])
             target = fold.angles[i] + ticks * scale
-            if j.name == "J2":
+            if trim_shoulder and j.name == "J2":
                 for (a, qa), (b, qb) in zip(self.j2_curve, self.j2_curve[1:]):
                     if a <= ticks <= b:
                         target += self.gains[i] * (qa + (qb - qa) * (ticks - a) / (b - a))
@@ -162,7 +162,7 @@ class FollowMap:
 
 
 def table_follow_settings(settings):
-    """Apply the two measured extra shoulder trims for recessed targets."""
+    """Preserve the calibrated horizontal reach and wrist orientation of teleoperation."""
     result = dict(settings, min_finger_z_mm=None)
     trim = settings.get("j2_trim_deg")
     if trim is not None:

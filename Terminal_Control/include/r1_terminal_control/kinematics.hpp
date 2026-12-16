@@ -25,6 +25,7 @@ public:
   ~Kinematics();
 
   Eigen::Isometry3d forward(const ArmPosition& q);
+  double fingertipHeight(const ArmPosition& q);
   ArmPosition gravity(const ArmPosition& measured);
   ArmPosition calibratedGravity(const ArmPosition& measured);
   IkResult inverse(const Eigen::Isometry3d& target, const ArmPosition& seed);

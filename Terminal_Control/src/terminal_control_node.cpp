@@ -172,6 +172,9 @@ public:
         [this](JointFeedback::ConstSharedPtr sample) {
           feedback_ = std::move(sample);
           feedback_received_ = Clock::now();
+          if (paused_at_ != Clock::time_point{} && !allFresh()) {
+            stable_since_ns_ = 0;
+          }
           observeStartupReturn();
         });
     applied_sub_ = create_subscription<JointCommand>(
@@ -181,6 +184,7 @@ public:
       if (max_speed_ > leader_follow::kMaxSpeed + 1e-12) {
         throw std::invalid_argument("leader following speed exceeds 35 deg/s");
       }
+      leader_speed_limits_ = leader_follow::speedLimits(max_speed_);
       gripper_travel_test_ = declare_parameter("gripper_travel_test", false);
       leader_open_limit_n_ = declare_parameter("leader_open_limit_n", 1.0);
       leader_close_limit_n_ = declare_parameter("leader_close_limit_n", 1.0);
@@ -214,6 +218,16 @@ public:
     freeze_ = create_service<Trigger>(
         "/r1_arm/cartesian/freeze",
         [this](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr reply) {
+          // A manual freeze always wins over automatic feedback recovery.
+          if (leader_sub_ && paused_at_ != Clock::time_point{}) {
+            freezeLeader();
+            target_rejection_ = "manual_freeze";
+            gripper_force_.reset();
+            reply->success = true;  // This acknowledges the latch, not physical motor health.
+            reply->message = "automatic resume cancelled during feedback hold";
+            publishStatus();
+            return;
+          }
           frozen_ = true;
           leader_goal_.reset();
           clearTarget();
@@ -261,20 +275,22 @@ public:
 
   void registerGravitySource() {
     if (!calibrated_gravity_) return;
-    using Transition = r1_arm_driver::srv::Transition;
     auto client = create_client<Transition>("/r1_arm/transition");
     if (!client->wait_for_service(3s)) throw std::runtime_error("gravity handoff service unavailable");
     auto request = std::make_shared<Transition::Request>();
-    request->action = r1_arm_driver::gravitySourceAction(command_->get_gid());
+    request->action = r1_arm_driver::gravitySourceAction(command_->get_gid(),
+        leader_sub_ ? r1_arm_driver::kTeleopSource : r1_arm_driver::kGravitySource);
     auto response = client->async_send_request(request);
     if (rclcpp::spin_until_future_complete(shared_from_this(), response, 2s) !=
         rclcpp::FutureReturnCode::SUCCESS) throw std::runtime_error("gravity registration timed out");
     const auto reply = response.get();
     if (!reply->success) throw std::runtime_error(reply->message);
+    if (leader_sub_) resume_client_ = client;
     timer_->reset();
   }
 
 private:
+  using Transition = r1_arm_driver::srv::Transition;
   Eigen::Vector3d vectorParameter(const std::string& name) {
     const auto values = declare_parameter(name, std::vector<double>{0.0, 0.0, 0.0});
     if (values.size() != 3 || !std::all_of(values.begin(), values.end(), [](double value) {
@@ -327,13 +343,15 @@ private:
       leader_acceleration_.setZero();
       gripper_hold_ = std::clamp(feedback_->q[kGripper], 0., kGripperMax);
     }
-    if (gripper) {
+    if (paused_at_ != Clock::time_point{}) {
+      gripper_force_.reset();
+    } else if (gripper) {
       gripper_force_ = msg.effort.back();
     } else {
       releaseGripperForce();
     }
     leader_goal_ = goal.cwiseMax(command_lower_).cwiseMin(command_upper_);
-    leader_velocity_.observe(stamp, *leader_goal_, max_speed_);
+    if (paused_at_ == Clock::time_point{}) leader_velocity_.observe(stamp, *leader_goal_, max_speed_);
     last_target_ns_ = stamp;
     leader_received_ = Clock::now();
   }
@@ -428,6 +446,11 @@ private:
   }
 
   void observeStartupReturn() {
+    if (leader_sub_ && feedback_->state == "FEEDBACK_HOLD") {
+      j2_return_.interrupt();
+      j4_return_.interrupt();
+      return;
+    }
     if (!activeDriver(*feedback_)) {
       j2_return_ = {};
       j4_return_ = {};
@@ -459,7 +482,8 @@ private:
     if (feedback_ && feedback_->state == "FAULT_HOLD") {
       return "DRIVER_FAULT";
     }
-    if (!feedback_ || !activeDriver(*feedback_)) {
+    if (!feedback_ || (!activeDriver(*feedback_) &&
+        !(leader_sub_ && feedback_->state == "FEEDBACK_HOLD"))) {
       return "WAITING_DRIVER";
     }
     if (!freshStamp(kJointCount, now)) {
@@ -610,7 +634,7 @@ private:
     if (unload_) {
       // No load before the first IK target. Latch support during hold/freeze,
       // including a freeze partway through ramp-up. Unload only on request.
-      if (calibrated_gravity_ || tracking || unloading_) {
+      if ((calibrated_gravity_ || tracking || unloading_) && paused_at_ == Clock::time_point{}) {
         ArmPosition desired = ArmPosition::Zero();
         if (!unloading_) {
           const ArmPosition q = measuredArm();
@@ -769,7 +793,9 @@ private:
     }
     const leader_follow::Trajectory previous{last_command_, velocity_, leader_acceleration_};
     const ArmPosition hand = leader_velocity_.velocity(system_clock_.now().nanoseconds());
-    const auto next = leader_follow::advance(previous, goal, command_lower_, command_upper_, dt, max_speed_, hand);
+    const double coordination = leader_follow::tableCoordination(*kinematics_, previous.q, goal);
+    const auto next = leader_follow::advance(previous, goal, command_lower_, command_upper_, dt,
+                                             leader_speed_limits_, hand, coordination);
     // Keep the raw reference for production's soft-limit startup stiffness adjustment.
     if (publishCommand(next.trajectory.q, true, next.dq, now)) {
       velocity_ = next.trajectory.velocity;
@@ -798,6 +824,12 @@ private:
       json << "null";
     }
     if (leader_sub_) {
+      json << ",\"tick_gap_ms\":" << tick_gap_ms_ << ",\"max_tick_gap_ms\":" << max_tick_gap_ms_
+           << ",\"max_feedback_age_ms\":" << max_feedback_age_ms_
+           << ",\"feedback_holds\":" << feedback_holds_ << ",\"feedback_resumes\":" << feedback_resumes_
+           << ",\"feedback_hold_ms\":" << feedback_hold_ms_;
+      json << ",\"leader_speed_limits_deg_s\":[" << (leader_speed_limits_ / leader_follow::kRadiansPerDegree)
+          .transpose().format(Eigen::IOFormat(Eigen::StreamPrecision, Eigen::DontAlignCols, ",")) << ']';
       json << ",\"leader_velocity_ff_fraction\":" << leader_follow::kLeaderVelocityFraction
            << ",\"leader_velocity_window_ms\":" << leader_follow::kVelocityWindowMs;
     }
@@ -833,6 +865,108 @@ private:
     status_->publish(status);
   }
 
+  bool allFresh() const {
+    return std::all_of(feedback_->fresh.begin(), feedback_->fresh.end(), [](bool fresh) { return fresh; });
+  }
+
+  void requestBusHold(bool resume, std::int64_t sample_ns = 0) {
+    auto request = std::make_shared<Transition::Request>();
+    request->action = r1_arm_driver::gravitySourceAction(command_->get_gid(),
+        resume ? r1_arm_driver::kTeleopResume : r1_arm_driver::kTeleopHold);
+    if (resume) request->action += ":" + std::to_string(sample_ns);
+    // Only feedback confirms a transition. Never wait for a service reply on the servo thread.
+    resume_client_->async_send_request(request, [](rclcpp::Client<Transition>::SharedFuture) {});
+  }
+
+  // A timing pause is distinct from the latched operator/leader freeze. Keep
+  // validating incoming hand samples, but discard all motion and effort history.
+  bool feedbackPause(Clock::time_point now) {
+    const auto interval = last_tick_ == Clock::time_point{} ? Clock::duration::zero() : now - last_tick_;
+    last_tick_ = now;
+    tick_gap_ms_ = std::chrono::duration<double, std::milli>(interval).count();
+    max_tick_gap_ms_ = std::max(max_tick_gap_ms_, tick_gap_ms_);
+    if (!feedback_ || !ready_ || !calibrated_gravity_ || last_command_time_ == Clock::time_point{} ||
+        (!leader_goal_ && !frozen_ && paused_at_ == Clock::time_point{})) return false;
+    const bool driver_paused = feedback_->state == "FEEDBACK_HOLD";
+    if (!driver_paused && feedback_->state != "CONTROL") {
+      paused_at_ = {};
+      return false;
+    }
+    const auto system_now = system_clock_.now().nanoseconds();
+    for (std::size_t i = 0; i < kJointCount; ++i) {
+      const auto stamp = timestamp(feedback_->received_at[i]);
+      if (stamp > 0) max_feedback_age_ms_ = std::max(max_feedback_age_ms_, (system_now - stamp) * 1e-6);
+    }
+    const auto stamp = freshStamp(kJointCount, now);
+    const bool late = interval > feedback_timeout_;
+    if (paused_at_ == Clock::time_point{} && !driver_paused && stamp && !late) return false;
+    ArmPosition measured;
+    const char* issue = controllerIssue(measured, now);
+    if (issue && std::string_view(issue) != "FEEDBACK_STALE") {
+      paused_at_ = {};
+      return false;
+    }
+    if (paused_at_ == Clock::time_point{}) {
+      paused_at_ = now;
+      stable_since_ns_ = 0;
+      ++feedback_holds_;
+      velocity_.setZero();
+      leader_acceleration_.setZero();
+      leader_velocity_.clear();
+      gripper_force_.reset();
+      sent_seed_ = false;
+      if (!driver_paused) requestBusHold(false);
+      target_rejection_ = late ? "control_tick_gap" : driver_paused ? "driver_feedback_hold" : "feedback_stale";
+      RCLCPP_WARN(get_logger(), "FEEDBACK_HOLD: %s, tick %.2f ms", target_rejection_, tick_gap_ms_);
+    }
+    feedback_hold_ms_ = std::chrono::duration<double, std::milli>(now - paused_at_).count();
+    state_ = "FEEDBACK_HOLD";
+    if (leader_goal_ && (now - leader_received_ >= 100ms || age(system_now, last_target_ns_) >= 100ms ||
+        leader_sub_->get_publisher_count() > 1)) freezeLeader();
+    if (now - paused_at_ >= r1_arm_driver::kFeedbackRecoveryWindow ||
+        interval >= r1_arm_driver::kFeedbackRecoveryWindow) {
+      freezeLeader();
+      target_rejection_ = "feedback_recovery_timeout";
+      paused_at_ = {};
+      return false;
+    }
+    // Do not command a cached position while the bus is still moving. Its
+    // own FEEDBACK_HOLD must be observed before issuing any stationary seed.
+    if (!driver_paused && !sent_seed_) return true;
+    if (!driver_paused && (!stamp || late)) {
+      sent_seed_ = false;
+      requestBusHold(false);
+    }
+    // Measure settling with encoder timestamps, never with recycled callbacks.
+    if (!stamp || late) stable_since_ns_ = 0;
+    else if (!stable_since_ns_ || *stamp < stable_since_ns_) stable_since_ns_ = *stamp;
+    const bool stable = stamp && stable_since_ns_ &&
+                        age(*stamp, stable_since_ns_) >= r1_arm_driver::kFeedbackSettle;
+    if (!stable) hand_after_ns_ = 0;
+    else if (!hand_after_ns_) hand_after_ns_ = system_now;
+    if (!stable || (!frozen_ && (!leader_goal_ || last_target_ns_ <= hand_after_ns_))) return true;
+    // Acknowledge only samples seen in this hold. Never block the servo on
+    // service discovery or replies. CONTROL confirms the subsequent seed.
+    if (driver_paused && now - last_ack_ >= 10ms) {
+      requestBusHold(true, *stamp);
+      last_ack_ = now;
+    }
+    gripper_hold_ = std::clamp(feedback_->q[kGripper], 0., kGripperMax);
+    sent_seed_ = publishCommand(measuredArm(), false, ArmPosition::Zero(), now);
+    if (!sent_seed_ || driver_paused) return true;
+    paused_at_ = {};
+    if (frozen_) {
+      state_ = "FROZEN";
+    } else {
+      ++feedback_resumes_;
+      target_rejection_ = "";
+      leader_velocity_.observe(last_target_ns_, *leader_goal_, max_speed_);
+      state_ = "TRACKING";
+      RCLCPP_INFO(get_logger(), "Resumed following after %.2f ms", feedback_hold_ms_);
+    }
+    return true;
+  }
+
   void tick() {
     if (driver_pidfd_ >= 0) {
       pollfd driver{driver_pidfd_, POLLIN, 0};
@@ -844,6 +978,10 @@ private:
     }
     const auto now = Clock::now();
     publishPose(now);
+    if (leader_sub_ && feedbackPause(now)) {
+      publishStatus();
+      return;
+    }
     ArmPosition measured;
     if (controllerReady(measured, now)) {
       if (leader_goal_ && (now - leader_received_ >= 100ms ||
@@ -902,6 +1040,7 @@ private:
   const char* target_rejection_{""};
   ArmPosition velocity_ = ArmPosition::Zero();
   ArmPosition leader_acceleration_ = ArmPosition::Zero();
+  ArmPosition leader_speed_limits_ = ArmPosition::Zero();
   leader_follow::LeaderVelocityWindow leader_velocity_;
   ArmPosition last_command_ = ArmPosition::Zero();
   std::optional<ArmPosition> circle_seed_;
@@ -915,6 +1054,12 @@ private:
   std::int64_t last_target_ns_{};
   std::int64_t last_pose_ns_{};
   Clock::time_point feedback_received_{};
+  Clock::time_point last_tick_{}, paused_at_{}, last_ack_{};
+  std::int64_t stable_since_ns_{}, hand_after_ns_{};
+  rclcpp::Client<Transition>::SharedPtr resume_client_;
+  double tick_gap_ms_{}, max_tick_gap_ms_{}, max_feedback_age_ms_{}, feedback_hold_ms_{};
+  std::uint64_t feedback_holds_{}, feedback_resumes_{};
+  bool sent_seed_{false};
 
   JointFeedback::ConstSharedPtr feedback_;
   JointCommand::ConstSharedPtr applied_;

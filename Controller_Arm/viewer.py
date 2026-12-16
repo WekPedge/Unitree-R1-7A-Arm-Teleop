@@ -200,9 +200,14 @@ class Panel:
 
 
 class View:
-    def __init__(self, profile, replay=None, hidden=False, reference=None, legacy=False, minimum_gap_m=0., travel_test=False):
+    def __init__(self, profile, replay=None, hidden=False, reference=None, legacy=False,
+                 minimum_gap_m=0., travel_test=False, *, table=False):
         self.profile = profile
-        self.follow = load_follow(profile)
+        if table:
+            from table_reach import TableReachMap
+            self.follow = TableReachMap(profile)
+        else:
+            self.follow = load_follow(profile)
         if self.follow is None:
             print("当前标定没有匹配的参考姿态，使用原限位映射。", flush=True)
         self.default_follow = self.follow is not None and not legacy
@@ -350,10 +355,6 @@ class View:
         if w < 500 or h < 550:
             return
         gain = self.follow.gains[self.selected] if self.following else None
-        if pose:
-            if self.following:
-                pose = self.follow.apply(pose)
-            self.q = pose.targets(self.reverse)
         now = time.monotonic()
         # Advance in 200 Hz steps independently of the render frame rate.
         self.gripper_time = max(self.gripper_time, now - .1)
@@ -361,6 +362,10 @@ class View:
             self.gripper.step(.005)
             self.gripper_time += .005
         fraction = self.gripper.stroke / STROKE_M
+        if pose:
+            if self.following:
+                pose = self.follow.apply(pose)
+            self.q = pose.targets(self.reverse, open_fraction=fraction)
         for joint in self.finger_joints:
             lo, hi = joint.range
             self.data.qpos[joint.qposadr[0]] = lo + fraction * (hi - lo)
@@ -443,7 +448,9 @@ def main():
     offline = parser.add_mutually_exclusive_group()
     offline.add_argument("--replay", choices=NAMES, help="往返播放指定关节标定期间的七通道记录，不连接硬件")
     offline.add_argument("--reference", choices=REFERENCES, help="离线查看收起、伸手、近处或远处触地姿态")
-    parser.add_argument("--legacy", action="store_true", help="启动时使用原限位映射，可按 M 对比")
+    mapping = parser.add_mutually_exclusive_group()
+    mapping.add_argument("--legacy", action="store_true", help="启动时使用原限位映射，可按 M 对比")
+    mapping.add_argument("--table", action="store_true", help="预览常规遥操的桌面高度映射")
     parser.add_argument("--gripper-travel-test", action="store_true", help="模拟取消夹爪 ±1 N 软件限幅的空夹测试")
     parser.add_argument("--gripper-stop-mm", type=float, default=0., help="模拟刚性物体阻挡的最小模型开度，0 至 82 mm")
     parser.add_argument("--frames", type=int, default=0, help="渲染指定帧数后退出")
@@ -455,7 +462,8 @@ def main():
     if not glfw.init():
         raise RuntimeError("请从本机图形桌面启动播放器")
     try:
-        view = View(profile, args.replay, args.hidden, args.reference, args.legacy, args.gripper_stop_mm / 1000, args.gripper_travel_test)
+        view = View(profile, args.replay, args.hidden, args.reference, args.legacy,
+                    args.gripper_stop_mm / 1000, args.gripper_travel_test, table=args.table)
         try:
             with input_source(profile, args, view.follow) as source:
                 print("仅仿真。1–7 选轴，[ ] 临时调增益，M 切换映射，F 临时反向，"

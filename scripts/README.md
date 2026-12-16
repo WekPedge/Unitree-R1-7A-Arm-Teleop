@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | [motor_enable.sh](motor_enable.sh) | 管理驱动、串口和电机使能。启动成功后从动臂进入 `HOLD`。`stop` 失能并释放串口。 | 真机 `./scripts/motor_enable.sh start --tty /dev/ttyUSB1`。模拟 `./scripts/motor_enable.sh start --sim`。也支持 `status`、`stop`。 |
 | [follow_controller_arm.sh](follow_controller_arm.sh) | 主动臂遥操数采。驱动处于空闲 `HOLD` 时运行，核对角度后按 Enter，程序自动开始运动会话并录制主从臂数据。 | `./scripts/follow_controller_arm.sh --execute`。省略 `--execute` 只读对照角度。 |
+| [diagnose_follow_timing.sh](diagnose_follow_timing.sh) | 离线检查已封包的遥操数据，报告时间间隔和暂停、恢复、故障事件。 | `./scripts/diagnose_follow_timing.sh` 默认读取最新遥操包，也可指定目录或单个 MCAP 文件。 |
 | [motion_control.sh](motion_control.sh) | 其他 ROS 上游控制器使用的会话入口。`start` 启动运动会话并录包，默认记录请求指令、实际下发和电机反馈。`stop` 结束录包并交接保持。主动臂跟随脚本会自行调用这两项。 | `./scripts/motion_control.sh start`、`status`、`stop`。电机报错时可用 `fault_reset` 清故障。 |
 | [terminal_control.sh](terminal_control.sh) | 用末端位姿目标控制七轴机械臂。先使能，再启动运动会话，随后用本脚本打开控制节点和 Command / Feedback 两路 MuJoCo 视图。 | `./scripts/terminal_control.sh start`、`status`、`stop`。停止时会结束运动会话并封包。 |
 
@@ -41,6 +42,7 @@ ROS 驱动、原厂算法和网页控制台共用硬件锁。从 ROS 遥操切�
 | 文件 | 作用 |
 | --- | --- |
 | [driver_shell_common.sh](driver_shell_common.sh) | 驱动和运动会话脚本共用的 ROS 环境、进程记录、录包路径和封包逻辑。 |
+| [control_scheduling.sh](control_scheduling.sh) | 收紧驱动与跟随进程的 Linux 定时器唤醒余量。系统不支持时沿用原设置。 |
 | [driver_shell_client.py](driver_shell_client.py) | 调用驱动状态转换服务，并在开始运动前检查录包节点是否已订阅基础话题。 |
 | [hardware_lock.sh](hardware_lock.sh) | 管理驱动、原厂算法与网页控制台的互斥锁，并检查串口占用。 |
 | [algorithm_service.py](algorithm_service.py) | 管理原厂算法进程、日志、启动确认，以及示教终端的连接和分离。 |

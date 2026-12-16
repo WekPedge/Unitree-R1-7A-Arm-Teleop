@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/driver_shell_common.sh"
+source "$script_dir/control_scheduling.sh"
 
 usage() {
     printf '%s\n' 'Usage: motor_enable.sh start [--sim | --tty DEVICE] [--ros-args ...]' \
@@ -51,7 +52,7 @@ start_driver() {
     if [[ -n $port ]]; then require_free_tty "$port" || return 1; fi
 
     printf '%s\n' "$domain_id" > "$run_dir/domain"
-    env --default-signal=INT --default-signal=QUIT setsid "$binary" \
+    r1_control_exec env --default-signal=INT --default-signal=QUIT setsid "$binary" \
         --ros-args "${parameters[@]}" </dev/null >"$run_dir/driver.log" 2>&1 9>&- &
     pid=$!
     if ! remember_process "$pid" "$driver_pid_file"; then
