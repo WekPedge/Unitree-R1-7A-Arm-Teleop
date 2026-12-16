@@ -25,6 +25,7 @@ constexpr double kPositionTolerance = 0.00005;  // 0.05 mm, below a 10 ms step o
 constexpr double kRotationTolerance = 0.001;  // rad
 constexpr double kDampingSquared = 0.005 * 0.005;
 constexpr double kMaxIterationStep = 0.12;
+const Eigen::Vector3d kFingertips(.000131643, -.195898435, 0.);
 
 pinocchio::Model loadModel(const std::string& path) {
   pinocchio::Model model;
@@ -165,6 +166,12 @@ Eigen::Isometry3d Kinematics::forward(const ArmPosition& q) {
   return impl_->evaluate(q);
 }
 
+double Kinematics::fingertipHeight(const ArmPosition& q) {
+  impl_->evaluate(q);
+  const auto flange = impl_->data.oMf[impl_->base].actInv(impl_->data.oMf[impl_->flange]);
+  return (flange.rotation() * kFingertips + flange.translation()).z();
+}
+
 ArmPosition Kinematics::gravity(const ArmPosition& measured) {
   // Same static RNEA as algo/src/gravity_compensation.cpp. Both symmetric
   // fingers remain at neutral, with their masses included in the model.
@@ -184,9 +191,8 @@ ArmPosition Kinematics::gravity(const ArmPosition& measured) {
 // the physical fingertips, independent of the TCP chosen for the trajectory.
 ArmPosition Kinematics::calibratedGravity(const ArmPosition& q) {
   const ArmPosition raw = gravity(q);
-  const Eigen::Vector3d tip(.000131643, -.195898435, 0.);
   Jacobian jac;
-  impl_->evaluate(q, &jac, &tip);
+  impl_->evaluate(q, &jac, &kFingertips);
   const auto smooth = [](double x) {
     const double u = std::clamp(x, 0., 1.);
     return u * u * (3. - 2. * u);

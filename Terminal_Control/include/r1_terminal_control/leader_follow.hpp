@@ -14,6 +14,7 @@ using r1_terminal_control::ArmPosition;
 
 inline constexpr double kRadiansPerDegree = 3.14159265358979323846 / 180.;
 inline constexpr double kMaxSpeed = 35. * kRadiansPerDegree;
+inline constexpr double kMaxProximalSpeed = 25. * kRadiansPerDegree;
 inline constexpr double kMaxLeaderSpeedForFeedforward = 30. * kRadiansPerDegree;
 inline constexpr double kMaxAcceleration = 6.0;            // rad/s^2
 inline constexpr double kMaxJerk = 80.0;                   // rad/s^3
@@ -31,6 +32,12 @@ struct Trajectory {
 
 inline bool validInterval(double dt) {
   return std::isfinite(dt) && dt > 0. && dt < kMaxInterval;
+}
+
+inline ArmPosition speedLimits(double ceiling = kMaxSpeed) {
+  ArmPosition limits = ArmPosition::Constant(std::min(ceiling, kMaxSpeed));
+  limits.head<4>().setConstant(std::min(ceiling, kMaxProximalSpeed));
+  return limits;
 }
 
 inline ArmPosition bounded(const ArmPosition& q, const ArmPosition& lower, const ArmPosition& upper) {
@@ -83,9 +90,19 @@ struct Command {
   ArmPosition dq;        // Finite difference of those positions over the command interval.
 };
 
+// In the table workspace, preserve the direction of a coordinated move even if
+// the shoulder or elbow hits its speed limit. Fade out for free-space motion.
+inline double tableCoordination(r1_terminal_control::Kinematics& model,
+                                const ArmPosition& from, const ArmPosition& to) {
+  constexpr double plate_z = -.026;
+  const double height = std::max(model.fingertipHeight(from), model.fingertipHeight(to)) - plate_z;
+  const double u = std::clamp((.20 - height) / .10, 0., 1.);
+  return u * u * (3. - 2. * u);
+}
+
 inline Command advance(Trajectory previous, const ArmPosition& target, const ArmPosition& lower,
-                       const ArmPosition& upper, double dt, double speed_limit = kMaxSpeed,
-                       const ArmPosition& leader_velocity = ArmPosition::Zero()) {
+                       const ArmPosition& upper, double dt, const ArmPosition& speed_limits,
+                       const ArmPosition& leader_velocity, double coordination) {
   if (!validInterval(dt)) throw std::invalid_argument("invalid leader trajectory interval");
   const ArmPosition goal = bounded(target, lower, upper);
   const ArmPosition last_output = bounded(previous.q, lower, upper);
@@ -93,15 +110,23 @@ inline Command advance(Trajectory previous, const ArmPosition& target, const Arm
   const int count = std::max(1, static_cast<int>(std::ceil(dt / .005)));
   const double h = dt / count;
   for (int step = 0; step < count; ++step) {
+    ArmPosition requested = .5 * kNaturalFrequency * (goal - previous.q);
+    double ratio = 1.;
+    for (Eigen::Index i = 0; i < requested.size(); ++i) {
+      if (!((goal[i] <= lower[i] && leader_velocity[i] < 0.) ||
+            (goal[i] >= upper[i] && leader_velocity[i] > 0.))) {
+        requested[i] += kLeaderVelocityFraction * leader_velocity[i];
+      }
+      // J1 is a rotation around the base vertical and cannot change tip height.
+      if (i != 0) ratio = std::max(ratio, std::abs(requested[i]) / speed_limits[i]);
+    }
+    requested.tail<6>() *= 1. + coordination * (1. / ratio - 1.);
     for (Eigen::Index i = 0; i < previous.q.size(); ++i) {
+      const double speed_limit = speed_limits[i];
       double& q = previous.q[i];
       double& v = previous.velocity[i];
       double& a = previous.acceleration[i];
-      double target_velocity = kLeaderVelocityFraction * leader_velocity[i];
-      if ((goal[i] <= lower[i] && target_velocity < 0.) ||
-          (goal[i] >= upper[i] && target_velocity > 0.)) target_velocity = 0.;
-      const double desired = kNaturalFrequency * kNaturalFrequency * (goal[i] - q)
-                             + 2. * kNaturalFrequency * (target_velocity - v);
+      const double desired = 2. * kNaturalFrequency * (requested[i] - v);
       // Leave sufficient speed headroom to return acceleration to zero at the jerk limit.
       // Solving a*h + a^2/(2*jerk) <= headroom gives this bound on the next acceleration.
       const double jh = kMaxJerk * h;

@@ -23,7 +23,7 @@ from sensor_msgs.msg import JointState
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
-from gripper import (GRIP_OUTPUT_NM, MAX_OUTPUT_NM, N_PER_COUNT, OUTPUT_NM_PER_COUNT,
+from gripper import (GRIP_OUTPUT_NM, MAX_OUTPUT_NM, N_PER_COUNT, OUTPUT_NM_PER_COUNT, STROKE_M,
                      GripperPID, JogGrasp, JOINT_NAME)
 from gripper_keys import terminal_keys
 from leader_stream import reader
@@ -37,6 +37,7 @@ URDF = ROOT / 'urdf/urdf/R1-7a-DEX1-R-2.urdf'
 TARGET = '/r1_arm/leader/target'
 COMMAND = '/r1_arm/command'
 MAX_JOINT_SPEED_DEG_S = 35
+LIVE_STATES = ('CONTROL', 'WAITING_COMMAND', 'FEEDBACK_HOLD')
 LIMITS_FILE = HERE / 'config/teleop_limits.yaml'
 _limits = yaml.safe_load(LIMITS_FILE.read_text())['/**']['ros__parameters']
 LOWER = _limits['leader_lower_rad']
@@ -49,6 +50,7 @@ class Leader:
         self.mapping = PreviewMap(profile)
         self.follow = TableReachMap(profile)
         self.reverse = reversals()
+        self.open_fraction = .5
         self.latest = None
         self.error = None
 
@@ -60,7 +62,8 @@ class Leader:
                     raise RuntimeError('主动臂缺轴或编码帧无效')
                 if self.latest and stamp - self.latest[0] >= MAX_GAP_NS:
                     raise RuntimeError('主动臂采集间隔达到 100 ms')
-                self.latest = stamp, self.follow.apply(pose).targets(self.reverse)
+                self.latest = stamp, self.follow.apply(pose).targets(
+                    self.reverse, open_fraction=self.open_fraction)
         except (RuntimeError, ValueError, OSError) as exc:
             self.error = str(exc)
 
@@ -103,6 +106,8 @@ class Session:
 
     def feedback(self, msg):
         self.fb = msg
+        if msg.fresh[7] and math.isfinite(msg.q[7]):
+            self.leader.open_fraction = max(0., min(1., msg.q[7] / STROKE_M))
 
     def controller_status(self, msg):
         self.status = json.loads(msg.data)
@@ -115,10 +120,19 @@ class Session:
         return self.fb is not None and 0 <= time.time_ns() - Time.from_msg(self.fb.stamp).nanoseconds < MAX_GAP_NS
 
     def driver(self):
-        if not self.fresh_feedback():
+        running = self.sent and self.fb is not None and self.fb.state in ('CONTROL', 'FEEDBACK_HOLD')
+        if not self.fresh_feedback() and not (running and self.status and
+                self.status['state'] == 'FEEDBACK_HOLD' and
+                0 <= time.time_ns() - Time.from_msg(self.fb.stamp).nanoseconds < 200_000_000):
             raise RuntimeError('从动臂反馈过期')
-        if not all(self.fb.fresh) or any(self.fb.error_code) or any(self.fb.timeout):
-            raise RuntimeError(f'从动臂反馈异常 {self.fb.state} {self.fb.fault_reason}')
+        if ((not running and not all(self.fb.fresh)) or any(self.fb.error_code) or
+                any(self.fb.timeout) or any(mode != 1 for mode in self.fb.mode)):
+            details = []
+            for i, name in enumerate((*NAMES, '夹爪')):
+                if self.fb.error_code[i] or self.fb.timeout[i] or self.fb.mode[i] != 1 or not self.fb.fresh[i]:
+                    details.append(f'{name} error={self.fb.error_code[i]} mode={self.fb.mode[i]} '
+                                   f'timeout={self.fb.timeout[i]} fresh={self.fb.fresh[i]}')
+            raise RuntimeError(f'从动臂反馈异常 {self.fb.state} {self.fb.fault_reason} ' + '，'.join(details))
         return self.fb
 
     def preview(self, execute):
@@ -141,6 +155,12 @@ class Session:
                 motors = info['feedback']
                 if len(motors) != 8 or not all(m['healthy'] for m in motors):
                     raise RuntimeError('从动臂反馈未就绪')
+                # Same raw stroke and 1 µm tolerance as controllerIssue().
+                stroke = motors[7]['q']
+                self.leader.open_fraction = max(0., min(1., stroke / STROKE_M))
+                if execute and not -1e-6 <= stroke <= STROKE_M + 1e-6:
+                    raise RuntimeError(f'夹爪编码器行程 {stroke * 1000:.3f} mm 超出 0–44 mm，'
+                                       '请先独立支撑、失能并将夹爪复位到行程内，再接管')
                 show_angles(sample[1], [m['q'] for m in motors[:7]])
                 if not next_print:
                     print('按 Enter 从实测姿态开始追随。' if execute else '只读对照，Enter 退出。', flush=True)
@@ -188,6 +208,7 @@ class Session:
 
     def stream(self, gripper, poll_keys):
         last_gripper_ns = None
+        paused = False
         last_stamp = 0
         start = time.monotonic()
         while not self.stopping.is_set():
@@ -202,7 +223,7 @@ class Session:
             if not self.sent and time.monotonic() - start < 1. and not self.fresh_feedback():
                 continue
             fb = self.driver()
-            if fb.state not in ('WAITING_COMMAND', 'CONTROL'):
+            if fb.state not in LIVE_STATES:
                 raise RuntimeError(f'从动臂状态 {fb.state} {fb.fault_reason}')
             state = self.status
             if not state or not state['ready'] or not self.pub.get_subscription_count():
@@ -213,6 +234,14 @@ class Session:
                 raise RuntimeError(f'控制器已冻结或状态过期 {state["reason"]}')
             if self.node.count_publishers(COMMAND) != 1 or self.node.count_publishers(TARGET) != 1:
                 raise RuntimeError('指令发布者发生变化')
+            holding = (state['state'] == 'FEEDBACK_HOLD' or fb.state == 'FEEDBACK_HOLD' or
+                       not all(fb.fresh) or time.time_ns() - Time.from_msg(fb.stamp).nanoseconds > 40_000_000)
+            if holding and not paused:
+                print('从动臂反馈延迟，暂停跟随并保持，等待反馈恢复。', flush=True)
+                gripper.pause()
+            elif paused and not holding:
+                print(f'反馈恢复，从实测姿态重新跟随，保持 {state.get("feedback_hold_ms", 0):.1f} ms。', flush=True)
+            paused = holding
             stamp, angles = sample
             if stamp == last_stamp:
                 continue
@@ -222,7 +251,9 @@ class Session:
             msg.name = list(NAMES)
             msg.position = [max(lo, min(hi, q)) for q, lo, hi in zip(angles, LOWER, UPPER, strict=True)]
             feedback_ns = Time.from_msg(fb.received_at[7]).nanoseconds
-            if gripper.held or gripper.target is not None:
+            # Keep the original hand timestamps flowing during feedback hold.
+            # The controller needs a new hand sample, never a re-stamped cached pose.
+            if not paused and (gripper.held or gripper.target is not None):
                 if not 0 <= time.time_ns() - feedback_ns < MAX_GAP_NS:
                     raise RuntimeError('夹爪反馈过期')
                 dt = 0. if last_gripper_ns is None else (feedback_ns - last_gripper_ns) / 1e9
@@ -234,10 +265,12 @@ class Session:
                     msg.name.append(JOINT_NAME)
                     msg.position.append(gripper.target)
                     msg.effort = [0.] * 7 + [force]
-            last_gripper_ns = feedback_ns
+            last_gripper_ns = None if paused else feedback_ns
             self.pub.publish(msg)
             if not self.sent:
-                print(f'七轴跟随已开始，最高 {MAX_JOINT_SPEED_DEG_S}°/s。当前终端 Q 闭合、W 张开，Enter 冻结。', flush=True)
+                limits = state.get('leader_speed_limits_deg_s', [MAX_JOINT_SPEED_DEG_S] * 7)
+                print(f'七轴跟随已开始，J1–J4 最高 {limits[0]:g}°/s，J5–J7 最高 {limits[4]:g}°/s。'
+                      '当前终端 Q 闭合、W 张开，Enter 冻结。', flush=True)
             self.sent, last_stamp = True, stamp
 
     def run(self, driver_fd, travel_test=False):
@@ -255,11 +288,14 @@ class Session:
 
     def confirm_handoff(self):
         print('已冻结跟随，电机仍使能。请松开 Enter。', flush=True)
+        self.wait_for_support()
+
+    def wait_for_support(self):
         # On the rig's terminal a held Enter starts repeating after 500 ms.
         # Drain that press before offering the separate handoff confirmation.
         quiet_until = time.monotonic() + .7
         prompted = False
-        while self.child.poll() is None and self.fb.state in ('CONTROL', 'WAITING_COMMAND'):
+        while self.child.poll() is None and self.fb.state in LIVE_STATES:
             self.spin()
             now = time.monotonic()
             if enter_pressed():
@@ -298,17 +334,41 @@ class Session:
             print(f'停止跟随。{exc}', flush=True)
             raise
         finally:
-            if self.sent and self.child.poll() is None and self.fb.state in ('CONTROL', 'WAITING_COMMAND'):
-                self.call(self.freeze, Trigger.Request())
+            freeze_error = self.finish_motion()
+        # A tracking failure remains the primary error after a successful handoff.
+        if freeze_error is not None:
+            raise freeze_error
+
+    def finish_motion(self):
+        freeze_error = None
+        if self.sent and self.child.poll() is None and self.fb.state in LIVE_STATES:
+            try:
+                reply = self.call(self.freeze, Trigger.Request())
+            except RuntimeError as exc:
+                freeze_error = exc
+                print(f'未确认控制器保持。{exc}。请先独立支撑机械臂。', flush=True)
+                self.wait_for_support()
+            else:
                 # The controller owns the frozen command even if this terminal closes.
-                self.confirm_handoff()
-            held = self.call(self.transition, Transition.Request(action='stop'))
-            if held != 'HOLD':
-                raise RuntimeError(f'驱动停止响应 {held}，未确认 HOLD，请检查状态和录包')
-            subprocess.run([MOTION, 'stop'], check=True, start_new_session=True)
+                if reply == 'automatic resume cancelled during feedback hold':
+                    print('已取消自动恢复。电机保持状态尚未确认，请先检查独立支撑。', flush=True)
+                    self.wait_for_support()
+                else:
+                    self.confirm_handoff()
+        held = self.call(self.transition, Transition.Request(action='stop'))
+        if held not in ('HOLD', 'FAULT_HOLD'):
+            raise RuntimeError(f'驱动停止响应 {held}，未确认交接，请检查状态和录包')
+        # The driver stops publishing feedback as soon as it takes over. End
+        # the servo before bag finalization can create a spurious feedback gap.
+        try:
             if self.child is not None and self.child.poll() is None:
                 self.child.terminate()
                 self.child.wait(timeout=3)
+        finally:
+            subprocess.run([MOTION, 'stop'], check=True, start_new_session=True)
+        if held == 'FAULT_HOLD':
+            raise RuntimeError('录包已结束，驱动仍处于 FAULT_HOLD，请检查驱动状态')
+        return freeze_error
 
 
 def main():

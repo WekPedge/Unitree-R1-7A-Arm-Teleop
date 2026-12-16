@@ -33,6 +33,9 @@ WINDOW_S = 0.8
 # In the 17:04 empty-gripper trace, cutting effort at ~95 mm/s left
 # another 7 mm of encoder travel. Include sampling latency in the estimate.
 COAST_LOOKAHEAD_S = 0.10
+# At rest near full opening, a fresh W pulse can restart the jaws before
+# velocity feedback rises. Keep this much gap in reserve even at zero speed.
+OPEN_RESERVE_MM = 3.0
 
 
 class JogGrasp:
@@ -49,6 +52,14 @@ class JogGrasp:
         self.speed = 0.
         self.contact_since = None
         self.grip_since = None
+
+    def pause(self):
+        """Keep key state but never accumulate contact or velocity across an RX gap."""
+        self.last_time = self.last_gap = self.contact_since = self.grip_since = None
+        self.force = self.speed = 0.
+        self.target = None
+        if not self.blocked:
+            self.direction = 0
 
     def message(self, text):
         self.status = text
@@ -81,6 +92,8 @@ class JogGrasp:
         room = MAX_MM - gap_mm if key > 0 else gap_mm
         if room <= .001:
             return self.stop_press(f"编码器开度 {gap_mm:.2f} mm 已到模型端点")
+        if key > 0 and room <= OPEN_RESERVE_MM:
+            return self.stop_press(f"距张开端点 {room:.2f} mm，已进入 {OPEN_RESERVE_MM:g} mm 撤力区")
         if room <= key * self.speed * COAST_LOOKAHEAD_S:
             return self.stop_press(f"距模型端点 {room:.2f} mm，按当前速度预留滑行距离")
         if changed:
@@ -172,6 +185,11 @@ class GripperPID:
         self.held = set()
         self.direction = 0
         self.assist_n = 0.
+
+    def pause(self):
+        self.target = None
+        self.direction = 0
+        self.assist_n = self.integral = self.force = 0.
 
     def key(self, key, down):
         if key in ('q', 'w'):
