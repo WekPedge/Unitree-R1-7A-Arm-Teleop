@@ -2,7 +2,9 @@
 # 一款廉价的 Unitree R1-7A 主动臂遥操控制器已在本项目中开源(构建总花费小于400RMB)
 
 
-用七个飞特 STS3215 舵机的编码器读取自制主动臂的姿态，通过 ROS 2 控制宇树 R1-7A 内走线右臂和 M4010 夹爪。主动臂由人手带动，软件只读七轴位置。从动臂按规划的位置和速度跟随，包含空爪重力补偿与桌面高度跟随。遥操会话自动录制 ROS 2 bag。
+用七个飞特 STS3215 舵机的编码器读取自制主动臂的姿态，通过 ROS 2 控制宇树 R1-7A 内走线右臂和 M4010 夹爪。主动臂由人手带动，软件只读七轴位置。从动臂按规划的位置和速度跟随，包含空爪重力补偿与桌面高度跟随。
+
+常规遥操会自动录制整场 ROS 2 bag。需要训练数据时，可用[双摄数采服务](#双摄数采与-lerobot-导出)逐条录制示范，将顶眼、腕眼画面与机械臂状态和动作按时间戳对齐，再离线导出为 **LeRobot v3** 数据集。
 
 ## 实机演示
 
@@ -23,6 +25,7 @@
 | [Controller_Arm/](Controller_Arm/) | 飞特串口采集器、端点和参考姿态标定、七轴映射、夹爪按键、MuJoCo 主动臂预览及 ROS 跟随桥接。 |
 | [drivers/](drivers/) | ROS 2 从动臂驱动、消息与服务。管理电机使能、实测反馈、模式切换、串口和模拟后端。 |
 | [Terminal_Control/](Terminal_Control/) | 七轴跟随规划、位置和速度下发、重力补偿、末端运动学与可视化。 |
+| [collector/](collector/) | 双摄示范采集、时间对齐、校验回放和 LeRobot v3 导出。详见[数采手册](collector/README.md)。 |
 | [scripts/](scripts/) | 日常操作入口。构建、标定、使能、遥操和录包等脚本的参数见[脚本手册](scripts/README.md)。 |
 | [SDK/r1-7a_sdk/](SDK/r1-7a_sdk/) | 宇树底层通信 SDK、七关节加夹爪的电机配置和配套模型；驱动使用此目录的版本。 |
 | [urdf/](urdf/) | 本项目使用的从动右臂 URDF、网格和关节限位。 |
@@ -105,7 +108,9 @@ read -r -p '请输入宇树从动臂的完整串口路径：' FOLLOWER_PORT
 ./scripts/motor_enable.sh status
 ```
 
-状态为 `HOLD` 且 `motion_active` 为 `false` 时即可接管。第一次可先运行 `./scripts/follow_controller_arm.sh`，只读比较主从七轴角度，按 Enter 退出。正式遥操和数采使用同一条命令：
+状态为 `HOLD` 且 `motion_active` 为 `false` 时即可接管。第一次可先运行 `./scripts/follow_controller_arm.sh`，只读比较主从七轴角度，按 Enter 退出。
+
+**使能后选择一个入口。** 录制训练示范请直接跳到[双摄数采与 LeRobot 导出](#双摄数采与-lerobot-导出)。常规遥操使用下方命令，两者不能同时运行。
 
 ```bash
 ./scripts/follow_controller_arm.sh --execute
@@ -128,7 +133,7 @@ read -r -p '请输入宇树从动臂的完整串口路径：' FOLLOWER_PORT
 
 封包后执行 `./scripts/diagnose_follow_timing.sh` 可检查最近一次遥操的指令周期、八路反馈年龄及暂停与恢复时间。也可以在命令后指定录包目录或单个 MCAP 文件。短时反馈延迟的处理流程见[遥操说明](Controller_Arm/README.md#短时反馈延迟)。
 
-每次接管会在仓库根目录的 `rosbags/` 下生成一个新目录，终端会打印实际路径。要查看录制时长、话题和消息数：
+常规遥操每次接管会在仓库根目录的 `rosbags/` 下生成一个新目录，终端会打印实际路径。要查看录制时长、话题和消息数：
 
 ```bash
 source drivers/install/setup.bash
@@ -137,6 +142,52 @@ ros2 bag info "$latest_bag"
 ```
 
 录包包含主动臂映射目标 `/r1_arm/leader/target`、控制器请求 `/r1_arm/command`、实际下发 `/r1_arm/applied_command`、编码器反馈 `/r1_arm/feedback` 和控制状态 `/r1_arm/cartesian/status`。录包、运行日志和每台主动臂的标定结果已加入 Git 忽略规则。
+
+## 双摄数采与 LeRobot 导出
+
+### 录制示范
+
+完成上面的构建后，首次数采还需安装以下依赖。没有硬件时，可用 `./collector/run.sh --sim` 练习完整流程，模拟主从臂和两路相机都由脚本启动。
+
+```bash
+sudo apt install python3-opencv python3-pyqt5 ros-jazzy-rosbag2-py
+```
+
+实机采集前，按[启动真机遥操](#启动真机遥操)中的步骤将从动臂使能至空闲 `HOLD`。将两台支持 1280×720 MJPEG 的 V4L2 相机接到采集主机，关闭其他占用相机的程序。脚本自带遥操跟随和双摄预览，样机默认用 USB 端口 3 接顶眼、4 接腕眼。换插口后可用 `--top` 和 `--wrist` 指定各自的设备路径。
+
+```bash
+ls -l /dev/v4l/by-path/
+./collector/run.sh --task "把绿色小方块夹进蓝白色小盒子"
+```
+
+1. 确认预览左侧是顶眼、右侧是腕眼。核对主从臂角度，在**启动终端**按 **Enter** 接管，等待“采集就绪”。
+2. 短按**空格**开始一条示范，按住 **Q** 闭合夹爪或 **W** 张开。再次短按**空格**停止录制，遥操继续。若本条示范需要重录，可立即按 **D** 删除它。复位场景后再按空格录下一条。
+3. **实机上先让独立支撑承载机械臂，再按一次 Enter 结束采集。** 正在录制的示范会自动保留。驱动回到 `HOLD`，电机仍使能。确认可以失能后执行 `./scripts/motor_enable.sh stop`。关闭预览窗口不会停止录制。
+
+### 检查并导出
+
+终端会打印会话目录，实机保存在 `collector/data/real/<会话>/`，仿真保存在 `collector/data/sim/<会话>/`。每条示范独立保存在 `episode_*/`，包含双摄原始 MJPEG、ROS 2 MCAP、CSV 和按 **30 Hz** 软件对齐的 `aligned.npz`。
+
+```bash
+read -r -p '请输入终端打印的会话目录：' session
+/usr/bin/python3 -B collector/inspect_session.py "$session"
+```
+
+检查有效帧数和双摄时间差后，在同一终端导出数据。首次导出前，先运行 `./collector/setup_export.sh`，联网将依赖安装到独立环境 `collector/.venv`。
+
+```bash
+./collector/export.sh "$session" --output collector/data/lerobot/green_block_v1
+```
+
+默认保留含无效对齐帧的完整示范，加 `--clean-only` 可跳过这类示范。输出须为 `collector/` 下的新目录。导出器用 LeRobot 官方加载器回读校验，数据只保存在本地。
+
+| LeRobot v3 字段 | 每帧内容 |
+| --- | --- |
+| `observation.images.top`、`observation.images.wrist` | 顶眼和腕眼画面，分别存为 640×360 的 H.264 视频。 |
+| `observation.state` | 8 维 `float32`，从动臂 J1–J7 实测角度（rad）和夹爪行程（m）。 |
+| `action` | 8 维 `float32`，遥操映射后的 J1–J7 目标角度（rad）和夹爪意图（−1 闭合夹持、0 撤力、+1 张开）。 |
+
+状态和动作保存在 Parquet 文件中。单条回放、多会话合并和时间对齐细节见[数采手册](collector/README.md)。
 
 ## 许可证
 
